@@ -1,0 +1,14 @@
+[dev]
+patch = ["src/view.rs"]
+features = ["tooling"]
+bin = "fix-my-embed"
+
+[bundle]
+name = "fix my embed"
+id = "dev.rlow.fixmyembed"
+bin = "fix-my-embed"
+icon = "assets/icon-256.png"
+resources = ["LICENSE", "docs/Rune-LICENSE"]
+category = "Utility"
+publisher = "rLow"
+copyright = "rLow <rLow@users.noreply.github.com>"
