@@ -615,14 +615,14 @@ fn draw_header(s: State, mut v: ui.View<Msg>) {
 
 fn draw_services(s: State, hover: i64, mut v: ui.View<Msg>) {
     let base = ui.key("root").child("panel").child("top").child("services")
-    v.row("services", ui.Box { w: .Fill, h: .Fixed(39.0), gap: 6.0, align: .Center }) { mut v =>
+    v.row("services", ui.Box { w: .Fill, h: .Fixed(39.0), gap: 0.0, align: .Center }) { mut v =>
         let i: u64 = 0
         while i < 8u64 {
             let on = s.services[i]
             let hot = v.is_hovered(base.child("svc-${i}"))
             let fill_style = if !on {
                 v.style(ui.Style {
-                    radius: 10.0, border_w: 1.0,
+                    radius: 10.0, border_w: 1.0, inherit_hover: true,
                     bg: .Some(c(if hot { 0x1a1a1a } else { 0x161616 })),
                     pressed_bg: .Some(c(0x111111)),
                     border: .Some(c(if hot { 0x343434 } else { 0x202020 })),
@@ -630,13 +630,13 @@ fn draw_services(s: State, hover: i64, mut v: ui.View<Msg>) {
                 })
             } else if hot {
                 v.style(ui.Style {
-                    radius: 10.0, border_w: 1.0,
+                    radius: 10.0, border_w: 1.0, inherit_hover: true,
                     bg: .Some(c(0x262626)), pressed_bg: .Some(c(0x1f1f1f)),
                     border: .Some(c(0x4a4a4a)), pressed_border: .Some(c(0x3e3e3e)),
                 })
             } else {
                 v.style(ui.Style {
-                    radius: 10.0, border_w: 1.0,
+                    radius: 10.0, border_w: 1.0, inherit_hover: true,
                     bg: .Some(c(0x222222)), pressed_bg: .Some(c(0x1f1f1f)),
                     gradient: .Some(ui.Gradient { from: c(0x252525), to: c(0x1d1d1d), vertical: true }),
                     pressed_border: .Some(c(0x3e3e3e)),
@@ -645,21 +645,26 @@ fn draw_services(s: State, hover: i64, mut v: ui.View<Msg>) {
             }
             let color_idx = if on { if hot { SV_ON_HOT } else { SV_ON } } else if hot { SV_OFF_HOT } else { SV_OFF }
             let img = s.imgs.svc[i * 6u64 + color_idx]
-            v.stack("svc-${i}", ui.Box { w: .Fill, h: .Fixed(39.0), style: fill_style }) { mut v =>
+            v.stack("svc-${i}", ui.Box {
+                w: .Fill, h: .Fixed(39.0),
+                pad: ui.Insets { left: 3.0, top: 0.0, right: 3.0, bottom: 0.0 },
+            }) { mut v =>
                 v.on_click(.ToggleService(i))
                 v.describe(if on { ui.CHECKED } else { 0u8 }, "${NAMES[i]} to ${TO[i]}")
-                v.col("face", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center }) { mut v =>
-                    v.image("glyph", ui.Size { w: 18.0, h: 18.0 }, img)
-                    v.decorative()
-                }
-                if !on {
-                    let ink = if hot { c(0x8a8a8a) } else { c(0x6f6f6f) }
-                    v.col("off-mark", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center }) { mut v =>
-                        v.canvas_static("strike", ui.Size { w: 23.0, h: 23.0 }) { mut cnv =>
-                            let st = ui.canvas.StrokeStyle { width: 1.6, ink, caps: ui.CAP_ROUND }
-                            cnv.line(ui.canvas.Pt.new(2.7, 20.3), ui.canvas.Pt.new(20.3, 2.7), st)
-                        }
+                v.stack("tile", ui.Box { w: .Fill, h: .Fill, style: fill_style }) { mut v =>
+                    v.col("face", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center }) { mut v =>
+                        v.image("glyph", ui.Size { w: 18.0, h: 18.0 }, img)
                         v.decorative()
+                    }
+                    if !on {
+                        let ink = if hot { c(0x8a8a8a) } else { c(0x6f6f6f) }
+                        v.col("off-mark", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center }) { mut v =>
+                            v.canvas_static("strike", ui.Size { w: 23.0, h: 23.0 }) { mut cnv =>
+                                let st = ui.canvas.StrokeStyle { width: 1.6, ink, caps: ui.CAP_ROUND }
+                                cnv.line(ui.canvas.Pt.new(2.7, 20.3), ui.canvas.Pt.new(20.3, 2.7), st)
+                            }
+                            v.decorative()
+                        }
                     }
                 }
             }
