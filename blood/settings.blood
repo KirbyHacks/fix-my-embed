@@ -1,0 +1,46 @@
+namespace fme
+
+priv fn enabled(bits: u32, id: u32) -> bool {
+    bits & (1 << id) != 0
+}
+
+priv fn preference(object: std.json.Cursor, name: str) -> bool {
+    try { object.field(name)?.as_bool()? } catch { std.json.Bad { .. } => true }
+}
+
+priv fn read_settings(input: [u8]) -> u32 {
+    let cursor = std.json.Cursor.new(input)
+    try { cursor.skip_value()? } catch { std.json.Bad { .. } => return 511 }
+    if !cursor.at_end() { return 511 }
+    let root = std.json.Cursor.new(input)
+    let bits: u32 = if preference(root, "auto") { 256 } else { 0 }
+    let services = try { root.field("services")? } catch {
+        std.json.Bad { .. } => return bits | 255
+    }
+    let i: u32 = 0
+    while i < 8 {
+        if preference(services, service(i).key) { bits = bits | (1 << i) }
+        i += 1
+    }
+    bits
+}
+
+priv fn write_settings(bits: u32) -> str {
+    let text = "{\n  \"auto\": ${enabled(bits, 8)},\n  \"services\": {\n"
+    std.text.reserve(mut text, 256u64)
+    let i: u32 = 0
+    while i < 8 {
+        if i > 0 { text.push(",\n") }
+        text.push("    \"${service(i).key}\": ${enabled(bits, i)}")
+        i += 1
+    }
+    text.push("\n  }\n}\n")
+    text
+}
+
+test "preferences match existing installs" {
+    let text = "{\"auto\":false,\"services\":{\"reddit\":false,\"ignored\":true}}"
+    assert read_settings(text) == 239
+    assert read_settings("{\"auto\":false} extra") == 511
+    assert read_settings(write_settings(329)) == 329
+}

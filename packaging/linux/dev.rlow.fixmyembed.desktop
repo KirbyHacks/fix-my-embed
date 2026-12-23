@@ -2,7 +2,7 @@
 Type=Application
 Name=fix my embed
 Comment=Rewrites copied social links into embed-friendly links
-Exec=fix-my-embed
+Exec=fix-my-embed --show
 Icon=dev.rlow.fixmyembed
 Terminal=false
 StartupWMClass=dev.rlow.fixmyembed

@@ -5,22 +5,16 @@ pkgrel=1
 pkgdesc="Tray app that rewrites copied social links into embed-friendly links"
 arch=('x86_64')
 license=('MIT')
-depends=('curl' 'polkit' 'glibc' 'gcc-libs' 'fontconfig' 'libxcb' 'libxkbcommon' 'libxkbcommon-x11' 'vulkan-icd-loader')
-makedepends=('cargo' 'git')
+depends=('curl' 'polkit' 'glibc' 'gcc-libs' 'fontconfig' 'freetype2' 'harfbuzz' 'libxcb' 'libxkbcommon' 'libxkbcommon-x11' 'wayland' 'dbus' 'vulkan-icd-loader')
 optdepends=('vulkan-radeon: AMD Vulkan driver' 'vulkan-intel: Intel Vulkan driver' 'nvidia-utils: NVIDIA Vulkan driver' 'mesa: software Vulkan fallback (lavapipe)')
 source=("fix-my-embed-$pkgver.tar.gz")
 sha256sums=('SHA256_PLACEHOLDER')
 
-build() {
-  cd "$srcdir/fix-my-embed-$pkgver"
-  cargo build --release --locked
-}
-
 package() {
   cd "$srcdir/fix-my-embed-$pkgver"
+  # The release binary is built with the Blood toolchain from this source tree.
+  install -Dm755 "$srcdir/fix-my-embed-$pkgver/fix-my-embed-linux-x86_64.bin" "$pkgdir/usr/bin/fix-my-embed"
   install -Dm644 LICENSE "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
-  install -Dm644 docs/Rune-LICENSE "$pkgdir/usr/share/licenses/$pkgname/Rune-LICENSE"
-  install -Dm755 target/release/fix-my-embed "$pkgdir/usr/bin/fix-my-embed"
   install -Dm644 packaging/linux/dev.rlow.fixmyembed.desktop "$pkgdir/usr/share/applications/dev.rlow.fixmyembed.desktop"
   install -Dm644 assets/icon.svg "$pkgdir/usr/share/icons/hicolor/scalable/apps/dev.rlow.fixmyembed.svg"
   for size in 16 24 32 48 64 128 256; do

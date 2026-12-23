@@ -1,0 +1,107 @@
+namespace fme
+
+priv fn tray(open: bool, since_blur: f64) -> str {
+    if open { return "close" }
+    // A tray press can blur the window before its click reaches the app.
+    if since_blur <= 0.35 { return "ignore" }
+    "open"
+}
+
+priv fn ascii_ws(b: u8) -> bool {
+    b == 32 || (b >= 9 && b <= 13)
+}
+
+// Matches unwrap_link's ASCII trim and wrapper stripping, then checks for inner ASCII whitespace.
+priv fn has_ascii_ws(input: [u8]) -> bool {
+    let start: u64 = 0
+    let end: u64 = input.len()
+    while start < end && ascii_ws(input[start]) { start += 1 }
+    while end > start && ascii_ws(input[end - 1]) { end -= 1 }
+    if end - start >= 2 {
+        let a = input[start]
+        let b = input[end - 1]
+        if (a == 60 && b == 62) || (a == b && (a == 34 || a == 39)) {
+            start += 1
+            end -= 1
+            while start < end && ascii_ws(input[start]) { start += 1 }
+            while end > start && ascii_ws(input[end - 1]) { end -= 1 }
+        }
+    }
+    let i = start
+    while i < end {
+        if ascii_ws(input[i]) { return true }
+        i += 1
+    }
+    false
+}
+
+priv fn clipboard(input: [u8], flags: u32, since_write: f64, since_read: f64) -> str {
+    if input.len() == 0 { return "clear" }
+    if since_write < 3.0 { return "echo" }
+    if since_read < 1.0 { return "duplicate" }
+    if has_ascii_ws(input) { return if enabled(flags, 8) { "text" } else { "paused\n" } }
+    rewrite(std.text.from_utf8_lossy(input), flags)
+}
+
+priv fn dispatch(action: u32, input: [u8], flags: u32, first: f64, second: f64) -> str {
+    match action {
+        0 => clipboard(input, flags, first, second)
+        1 => tray(flags != 0, first)
+        2 => "${read_settings(input)}"
+        3 => write_settings(flags)
+        4 => catalog()
+        _ => ""
+    }
+}
+
+@export("fme_dispatch")
+pub fn send(action: u32, input: [u8], flags: u32, first: f64, second: f64, mut out: [u8]) -> u32 {
+    let result = dispatch(action, input, flags, first, second)
+    if result.len() > out.len() { return 0 }
+    let i: u64 = 0
+    while i < result.len() {
+        out[i] = result.byte(i)
+        i += 1
+    }
+    i.to_u32()
+}
+
+/// Tray click decision: "close", "open", or "ignore" during the blur race.
+pub fn tray_action(open: bool, since_blur: f64) -> str {
+    tray(open, since_blur)
+}
+
+/// Clipboard check for native UI hosts: returns "clear", "echo", "duplicate", or a rewrite reply.
+pub fn clipboard_check(input: [u8], flags: u32, since_write: f64, since_read: f64) -> str {
+    clipboard(input, flags, since_write, since_read)
+}
+
+/// Parses settings JSON into the auto bit (bit 8) and service bits (bits 0..8).
+pub fn settings_read(input: [u8]) -> u32 {
+    read_settings(input)
+}
+
+/// Formats settings bits as the settings JSON document.
+pub fn settings_write(bits: u32) -> str {
+    write_settings(bits)
+}
+
+/// Rewrites one clipboard string with the given settings bits.
+pub fn rewrite_link(raw: str, flags: u32) -> str {
+    rewrite(raw, flags)
+}
+
+test "ignore a focus race and repeated clipboard notifications" {
+    assert tray(false, 0.1) == "ignore"
+    assert tray(false, 0.36) == "open"
+    assert tray(true, 0.0) == "close"
+    assert clipboard("x.com", 511, 2.99, 0.2) == "echo"
+    assert clipboard("x.com", 511, 3.1, 0.2) == "duplicate"
+    assert clipboard("", 511, 0.1, 0.1) == "clear"
+    assert clipboard("hello world", 511, 3.1, 2.0) == "text"
+    assert clipboard("hello world", 255, 3.1, 2.0) == "paused\n"
+    assert clipboard("   ", 511, 3.1, 2.0) == "text"
+    assert clipboard("   ", 255, 3.1, 2.0) == "paused\n"
+    assert clipboard(" <x.com> ", 511, 3.1, 2.0) == "fixed\nx.com\nfixupx.com\nhttps://fixupx.com"
+    assert clipboard("hello world", 511, 3.1, 0.2) == "duplicate"
+}

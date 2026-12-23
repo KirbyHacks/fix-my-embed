@@ -7,11 +7,19 @@ from pathlib import Path
 import hashlib
 import json
 import re
+import sys
 
-v = re.search(r'^version = "(\d+\.\d+\.\d+)"$', Path("Cargo.toml").read_text(), re.M)
+version_src = Path("blood/updates.blood").read_text()
+v = re.search(r'CURRENT_VERSION:\s*str\s*=\s*"(\d+\.\d+\.\d+)"', version_src)
 if not v:
-    raise SystemExit("Expected a stable Cargo version")
+    raise SystemExit("Expected CURRENT_VERSION in blood/updates.blood")
 version = v[1]
+panel = re.search(r'version:\s*"(\d+\.\d+\.\d+)"', Path("panel/package.blood").read_text())
+if not panel or panel[1] != version:
+    raise SystemExit("panel/package.blood version must match blood/updates.blood")
+pkgbuild = Path("packaging/arch/PKGBUILD").read_text()
+if not re.search(r'^pkgver=' + re.escape(version) + r'$', pkgbuild, re.M):
+    raise SystemExit("packaging/arch/PKGBUILD pkgver must match blood/updates.blood")
 dist = Path("dist")
 linux = dist / "linux"
 files = [

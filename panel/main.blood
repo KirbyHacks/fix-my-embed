@@ -1,0 +1,1328 @@
+namespace panel
+
+const W: f32 = 440.0
+const H: f32 = 232.6
+const PANEL_W: f32 = 388.0
+const PANEL_H: f32 = 178.6
+
+const NAMES: [str; 8] = ["X", "Instagram", "TikTok", "Threads", "Reddit", "Bluesky", "Pixiv", "Facebook"]
+const FROM: [str; 8] = ["x.com", "instagram.com", "tiktok.com", "threads.com", "reddit.com", "bsky.app", "pixiv.net", "facebook.com"]
+const TO: [str; 8] = ["fixupx.com", "kkinstagram.com", "tnktok.com", "fixthreads.net", "vxreddit.com", "fxbsky.app", "phixiv.net", "facebed.com"]
+const MASKS: [str; 8] = [MASK_X, MASK_INSTAGRAM, MASK_TIKTOK, MASK_THREADS, MASK_REDDIT, MASK_BLUESKY, MASK_PIXIV, MASK_FACEBOOK]
+
+const TONE_FIX: u8 = 0
+const TONE_HINT: u8 = 1
+const TONE_MUTED: u8 = 2
+const GLYPH_CHECK: u8 = 8
+const GLYPH_DASH: u8 = 9
+const ROLE_PLAIN: u8 = 0
+const ROLE_HOST: u8 = 1
+const ROLE_ARROW: u8 = 2
+const ROLE_TO: u8 = 3
+
+const SV_ON: u64 = 0
+const SV_ON_HOT: u64 = 1
+const SV_OFF: u64 = 2
+const SV_OFF_HOT: u64 = 3
+const SV_HINT: u64 = 4
+const SV_MUTED: u64 = 5
+const SV_COLORS: [u32; 6] = [0xe6e6e6, 0xffffff, 0x4b4b4b, 0x8a8a8a, 0xc4c4c4, 0x6a6a6a]
+const CHECK_COLORS: [u32; 3] = [0xffffff, 0xc4c4c4, 0x6a6a6a]
+
+const F_BRAND: u8 = ui.FACE_USER
+const F_UI: u8 = ui.FACE_USER + 1u8
+const F_MONO: u8 = ui.FACE_USER + 2u8
+
+const UPDATE_IDLE: u8 = 0
+const UPDATE_AVAILABLE: u8 = 1
+const UPDATE_INSTALLING: u8 = 2
+const UPDATE_FAILED: u8 = 3
+
+@derive(Copy, Eq, Show)
+enum Msg { ToggleAuto, ToggleService(u64), Poll, Frame, Close, Update }
+
+@derive(Copy)
+struct Images {
+    mark: ui.ImageId = ui.ImageId.none()
+    check: [ui.ImageId; 3] = [ui.ImageId.none(), ui.ImageId.none(), ui.ImageId.none()]
+    svc: [ui.ImageId; 48] = [ui.ImageId.none(); 48]
+}
+
+struct Ev {
+    has: bool = false
+    tone: u8 = TONE_MUTED
+    glyph: u8 = GLYPH_DASH
+    meta: str = ""
+    npart: u64 = 0
+    r0: u8 = ROLE_PLAIN
+    t0: str = ""
+    r1: u8 = ROLE_PLAIN
+    t1: str = ""
+    r2: u8 = ROLE_PLAIN
+    t2: str = ""
+}
+
+struct State {
+    auto: bool = true
+    services: [bool; 8] = [true, true, true, true, true, true, true, true]
+    ev: Ev = Ev {}
+    ev_rev: u64 = 0
+    imgs: Images = Images {}
+    config_dir: str = ""
+    config_path: str = ""
+    last_hash: u64 = 0
+    last_valid: bool = false
+    last_ns: u64 = 0
+    own_hash: u64 = 0
+    own_valid: bool = false
+    own_ns: u64 = 0
+    last_poll_ns: u64 = 0
+    visible: bool = false
+    shown: bool = false
+    opacity: f32 = 0.0
+    fade_from: f32 = 0.0
+    fade_to: f32 = 1.0
+    fade_start: u64 = 0
+    centered: bool = false
+    origin_x: f32 = 0.0
+    origin_y: f32 = 0.0
+    quit_when_gone: bool = false
+    tray_ok: bool = false
+    reduced_motion: bool = false
+    focused_since_open: bool = false
+    last_blur_ns: u64 = 0
+    pulse_start_ns: u64 = 0
+    pulse_frame: i64 = -1
+    update_status: u8 = UPDATE_IDLE
+    update_version: str = ""
+    update_offer_path: str = ""
+    update_check_path: str = ""
+    update_apply_path: str = ""
+    update_checking: bool = false
+    update_next_check_ns: u64 = 0
+    activate_pending: bool = false
+}
+
+@inline fn c(rgb: u32) -> ui.Color { ui.Color.from_rgb(rgb, 1.0) }
+
+fn flags_of(s: State) -> u32 {
+    let bits: u32 = if s.auto { 256u32 } else { 0u32 }
+    let i: u64 = 0
+    while i < 8u64 {
+        if s.services[i] { bits = bits | (1u32 << i.to_u32()) }
+        i += 1
+    }
+    bits
+}
+
+fn hash_text(text: str) -> u64 {
+    let h: u64 = 14695981039346656037u64
+    let i: u64 = 0
+    while i < text.len() {
+        h = (h ^ text.byte(i).to_u64()).wrapping_mul(1099511628211u64)
+        i += 1
+    }
+    h
+}
+
+fn age_of(valid: bool, saved_hash: u64, hash: u64, then_ns: u64, now_ns: u64) -> f64 {
+    if !valid || saved_hash != hash { return 1000000000.0 }
+    if now_ns <= then_ns { return 0.0 }
+    (now_ns - then_ns).to_f64() / 1000000000.0
+}
+
+// --- fade -------------------------------------------------------------------------------------
+
+fn ease_fade(t: f32) -> f32 { t * t * (3.0 - 2.0 * t) }
+
+fn start_fade(mut s: State, to: f32, now: u64) {
+    s.fade_from = s.opacity
+    s.fade_to = to
+    s.fade_start = if now == 0u64 { 1u64 } else { now }
+    s.shown = to > 0.0
+    if to > 0.0 { s.visible = true }
+}
+
+fn advance_fade(mut s: State, now: u64) {
+    if s.fade_start == 0u64 { return }
+    if now < s.fade_start { return }
+    let elapsed = now - s.fade_start
+    let dur: u64 = 180000000u64
+    let t = if elapsed >= dur { 1.0 } else { elapsed.to_f32() / dur.to_f32() }
+    let e = ease_fade(t)
+    s.opacity = if t >= 1.0 { s.fade_to } else { s.fade_from + (s.fade_to - s.fade_from) * e }
+    if t >= 1.0 {
+        s.opacity = s.fade_to
+        s.fade_start = 0u64
+        if s.fade_to <= 0.0 { s.visible = false; s.shown = false }
+    }
+}
+
+// --- icons ------------------------------------------------------------------------------------
+
+@inline fn hex_val(b: u8) -> u8 {
+    if b >= 48 && b <= 57 { return b - 48u8 }
+    if b >= 65 && b <= 70 { return b - 55u8 }
+    b - 87u8
+}
+
+fn tinted(mask: str, side: u64, rgb: u32) -> Vec<u8> {
+    let r = ((rgb >> 16u32) & 255u32).to_u8()
+    let g = ((rgb >> 8u32) & 255u32).to_u8()
+    let b = (rgb & 255u32).to_u8()
+    let out: Vec<u8> = []
+    let n = side * side
+    let i: u64 = 0
+    while i < n {
+        let a = hex_val(mask.byte(i * 2u64)) * 16u8 + hex_val(mask.byte(i * 2u64 + 1u64))
+        out.push(r)
+        out.push(g)
+        out.push(b)
+        out.push(a)
+        i += 1u64
+    }
+    move out
+}
+
+fn upload_all(mut sh: ui.Window) -> Images needs { ui.WindowHost } {
+    let imgs = Images {}
+    let m = tinted(MASK_MARK, 68u64, 0xffffffu32)
+    imgs.mark = sh.upload_image(m.view_of(), 68u64, 68u64)
+    let k: u64 = 0
+    while k < 3u64 {
+        let px = tinted(MASK_CHECK, 26u64, CHECK_COLORS[k])
+        imgs.check[k] = sh.upload_image(px.view_of(), 26u64, 26u64)
+        k += 1u64
+    }
+    move imgs
+}
+
+fn ensure_svc(mut sh: ui.Window, mut s: State, i: u64, j: u64) needs { ui.WindowHost } {
+    let slot = i * 6u64 + j
+    if !s.imgs.svc[slot].is_none() { return }
+    let px = tinted(MASKS[i], 36u64, SV_COLORS[j])
+    s.imgs.svc[slot] = sh.upload_image(px.view_of(), 36u64, 36u64)
+}
+
+fn ensure_icons(mut sh: ui.Window, mut s: State, hover: i64) needs { ui.WindowHost } {
+    let i: u64 = 0
+    while i < 8u64 {
+        let on = s.services[i]
+        ensure_svc(mut sh, mut s, i, if on { SV_ON } else { SV_OFF })
+        if hover == i.to_i64() {
+            if on {
+                ensure_svc(mut sh, mut s, i, SV_ON_HOT)
+                ensure_svc(mut sh, mut s, i, SV_HINT)
+            } else {
+                ensure_svc(mut sh, mut s, i, SV_OFF_HOT)
+                ensure_svc(mut sh, mut s, i, SV_MUTED)
+            }
+        }
+        i += 1u64
+    }
+    if hover < 0 && s.ev.has && s.ev.glyph < 8u8 {
+        let ci = if s.ev.tone == TONE_FIX { SV_ON_HOT } else if s.ev.tone == TONE_HINT { SV_HINT } else { SV_MUTED }
+        ensure_svc(mut sh, mut s, s.ev.glyph.to_u64(), ci)
+    }
+}
+
+// --- settings ---------------------------------------------------------------------------------
+
+fn config_dir() -> str needs { std.sys.Env } {
+    let base = try { std.os.env("APPDATA")? } catch { _ => "" }
+    if base.len() == 0 { base = try { std.os.env("XDG_CONFIG_HOME")? } catch { _ => "" } }
+    if base.len() == 0 {
+        let home = try { std.os.env("HOME")? } catch { _ => "" }
+        if home.len() > 0 { base = "${home}/.config" }
+    }
+    if base.len() == 0 { return "" }
+    if base.ends_with("/") { "${base}fix-my-embed" } else { "${base}/fix-my-embed" }
+}
+
+fn apply_bits(mut s: State, bits: u32) {
+    s.auto = (bits & 256u32) != 0u32
+    let i: u64 = 0
+    while i < 8u64 {
+        s.services[i] = (bits & (1u32 << i.to_u32())) != 0u32
+        i += 1u64
+    }
+}
+
+fn load_settings(mut s: State) needs { std.sys.Fs, std.sys.Env } {
+    let dir = config_dir()
+    s.config_dir = dir.clone()
+    if dir.len() == 0 { return }
+    let path = "${dir}/settings.json"
+    s.config_path = path.clone()
+    let text = try { std.sys.Fs.read_text(path)? } catch { _ => "" }
+    if text.len() == 0 { return }
+    let input = std.bytes.of_str(text)
+    apply_bits(mut s, fme.settings_read(input.view_of()))
+}
+
+fn save_settings(s: State) needs { std.sys.Fs } {
+    if s.config_path.len() == 0 { return }
+    let ok = try { std.sys.Fs.make_dir_all(s.config_dir)?; true } catch { _ => false }
+    if !ok { return }
+    let json = fme.settings_write(flags_of(s))
+    let bytes = std.bytes.of_str(json)
+    let written = try { std.sys.Fs.write_atomic(s.config_path, bytes.view_of())?; true } catch { _ => false }
+    if !written { return }
+}
+
+// --- tray and updates -------------------------------------------------------------------------
+
+fn env_or(name: str, fallback: str) -> str needs { std.sys.Env } {
+    let v = try { std.os.env(name)? } catch { _ => "".clone() }
+    if v.len() == 0 { fallback.clone() } else { v }
+}
+
+fn refresh_tray(s: State) needs { platform.Platform } {
+    if !s.tray_ok || s.pulse_start_ns != 0u64 { return }
+    let px = if s.auto { tray_base() } else { tray_paused() }
+    let _ = platform.tray_set_icon(mut px, 40u32, 40u32)
+}
+
+fn start_pulse(mut s: State, now: u64) needs { platform.Platform } {
+    if !s.tray_ok { return }
+    if s.reduced_motion || !s.auto {
+        s.pulse_start_ns = 0u64
+        s.pulse_frame = -1
+        refresh_tray(s)
+        return
+    }
+    s.pulse_start_ns = if now == 0u64 { 1u64 } else { now }
+    s.pulse_frame = 0
+    let px = tray_pulse_frame(0u64)
+    let _ = platform.tray_set_icon(mut px, 40u32, 40u32)
+}
+
+fn tick_pulse(mut s: State, now: u64) needs { platform.Platform } {
+    if s.pulse_start_ns == 0u64 { return }
+    if now <= s.pulse_start_ns { return }
+    let k = (now - s.pulse_start_ns).to_f64() / 740000000.0
+    if k >= 1.0 {
+        s.pulse_start_ns = 0u64
+        s.pulse_frame = -1
+        refresh_tray(s)
+        return
+    }
+    let idx = tray_pulse_index(k).to_i64()
+    if idx != s.pulse_frame {
+        s.pulse_frame = idx
+        let px = tray_pulse_frame(idx.to_u64())
+        let _ = platform.tray_set_icon(mut px, 40u32, 40u32)
+    }
+}
+
+fn trim_end(s: str) -> str {
+    let e = s.len()
+    while e > 0 && (s.byte(e - 1) == 13 || s.byte(e - 1) == 10) { e -= 1 }
+    s[0..e].clone()
+}
+
+fn first_line(text: str) -> str {
+    let parts = text.split("\n")
+    if parts.len() == 0 { return "".clone() }
+    trim_end(parts[0].clone())
+}
+
+fn updates_allowed() -> bool needs { std.sys.Env } {
+    !(std.sys.Env.var("FME_NO_UPDATE") is .Some(_))
+}
+
+fn init_updates(mut s: State, now: u64) needs { std.sys.Env, std.sys.Fs, std.sys.Process } {
+    let dir = fme.host_temp_dir()
+    let pid = std.os.current_pid()
+    s.update_check_path = std.path.join(dir, "fme-update-${pid}.check")
+    s.update_offer_path = std.path.join(dir, "fme-update-${pid}.offer")
+    s.update_apply_path = std.path.join(dir, "fme-update-${pid}.apply")
+    let _ = try { std.sys.Fs.remove(s.update_check_path)?; true } catch { _ => false }
+    let _ = try { std.sys.Fs.remove(s.update_apply_path)?; true } catch { _ => false }
+    let _ = try { std.sys.Fs.remove(s.update_offer_path)?; true } catch { _ => false }
+    s.update_next_check_ns = now + 15000000000u64
+}
+
+fn start_update_check(mut s: State, now: u64) needs { std.sys.Env, std.sys.Fs, std.sys.Process } {
+    if !updates_allowed() || s.update_checking || s.update_status == UPDATE_INSTALLING { return }
+    let _ = try { std.sys.Fs.remove(s.update_check_path)?; true } catch { _ => false }
+    let _ = try { std.sys.Fs.remove_tree("${s.update_check_path}.d")?; true } catch { _ => false }
+    if fme.spawn_check(s.update_check_path.clone()) { s.update_checking = true }
+    s.update_next_check_ns = now + 21600000000000u64
+}
+
+fn poll_updates(mut s: State, now: u64) -> bool needs { std.sys.Env, std.sys.Fs, std.sys.Process } {
+    let changed = false
+    if s.update_status == UPDATE_INSTALLING {
+        let exists = try { std.sys.Fs.exists(s.update_apply_path)? } catch { _ => false }
+        if exists {
+            let text = try { std.sys.Fs.read_text(s.update_apply_path)? } catch { _ => "".clone() }
+            let _ = try { std.sys.Fs.remove(s.update_apply_path)?; true } catch { _ => false }
+            if text.starts_with("ready") {
+                s.quit_when_gone = true
+                if s.visible { start_fade(mut s, 0.0, now) }
+                changed = true
+            } else {
+                s.update_status = UPDATE_FAILED
+                changed = true
+            }
+        }
+        return changed
+    }
+    if updates_allowed() && s.update_next_check_ns != 0u64 && now >= s.update_next_check_ns && !s.update_checking {
+        start_update_check(mut s, now)
+    }
+    if s.update_checking {
+        let exists = try { std.sys.Fs.exists(s.update_check_path)? } catch { _ => false }
+        if exists {
+            let text = try { std.sys.Fs.read_text(s.update_check_path)? } catch { _ => "".clone() }
+            let head = first_line(text)
+            s.update_checking = false
+            if head == "1" {
+                let offer = fme.parse_offer_file(text)
+                if offer is .Some(o) {
+                    let _ = try { std.sys.Fs.remove(s.update_offer_path)?; true } catch { _ => false }
+                    let moved = try { let _ = std.sys.Fs.rename(s.update_check_path, s.update_offer_path)?; true } catch { _ => false }
+                    if !moved {
+                        let bytes = std.bytes.of_str(text)
+                        let _ = try { std.sys.Fs.write_atomic(s.update_offer_path, bytes.view_of())?; true } catch { _ => false }
+                        let _ = try { std.sys.Fs.remove(s.update_check_path)?; true } catch { _ => false }
+                    }
+                    if s.update_status != UPDATE_INSTALLING {
+                        s.update_status = UPDATE_AVAILABLE
+                        s.update_version = o.version.clone()
+                        changed = true
+                    }
+                } else {
+                    let _ = try { std.sys.Fs.remove(s.update_check_path)?; true } catch { _ => false }
+                }
+            } else {
+                let _ = try { std.sys.Fs.remove(s.update_check_path)?; true } catch { _ => false }
+                changed = true
+            }
+            let _ = try { std.sys.Fs.remove_tree("${s.update_check_path}.d")?; true } catch { _ => false }
+        }
+    }
+    changed
+}
+
+// --- events -----------------------------------------------------------------------------------
+
+fn ev_idle(auto: bool) -> Ev {
+    if auto {
+        Ev { has: false, tone: TONE_MUTED, glyph: GLYPH_DASH, meta: "on", npart: 1, r0: ROLE_PLAIN, t0: "watching clipboard" }
+    } else {
+        Ev { has: false, tone: TONE_MUTED, glyph: GLYPH_DASH, meta: "auto off", npart: 1, r0: ROLE_PLAIN, t0: "paused" }
+    }
+}
+
+fn ev_hint(s: State, idx: u64) -> Ev {
+    let on = s.services[idx]
+    Ev {
+        has: false
+        tone: if on { TONE_HINT } else { TONE_MUTED }
+        glyph: idx.to_u8()
+        meta: if on { "allowed" } else { "off" }
+        npart: 3
+        r0: ROLE_HOST
+        t0: FROM[idx]
+        r1: ROLE_ARROW
+        t1: " → "
+        r2: ROLE_TO
+        t2: TO[idx]
+    }
+}
+
+// Applies a rewrite reply to the event bar and returns the replacement text, or "".
+fn apply_reply(mut s: State, reply: str) -> str {
+    let f = reply.split("\n")
+    let status = if f.len() > 0 { f[0].clone() } else { "".clone() }
+    let host = if f.len() > 1 { f[1].clone() } else { "".clone() }
+    let ev = Ev { has: true, tone: TONE_MUTED, glyph: GLYPH_DASH }
+    let replacement = ""
+    if status == "fixed" && f.len() >= 4 {
+        ev = Ev {
+            has: true, tone: TONE_FIX, glyph: GLYPH_CHECK, meta: "now", npart: 3
+            r0: ROLE_HOST, t0: host
+            r1: ROLE_ARROW, t1: " → "
+            r2: ROLE_TO, t2: f[2].clone()
+        }
+        replacement = f[3].clone()
+    } else if status == "already" {
+        ev = Ev {
+            has: true, tone: TONE_FIX, glyph: GLYPH_CHECK, meta: "no change", npart: 2
+            r0: ROLE_PLAIN, t0: "already "
+            r1: ROLE_HOST, t1: host
+        }
+    } else if status == "off" {
+        ev = Ev {
+            has: true, tone: TONE_MUTED, glyph: GLYPH_DASH, meta: "service off", npart: 2
+            r0: ROLE_HOST, t0: host
+            r1: ROLE_PLAIN, t1: " left as is"
+        }
+    } else if status == "unsupported" {
+        ev = Ev {
+            has: true, tone: TONE_MUTED, glyph: GLYPH_DASH, meta: "left as is", npart: 2
+            r0: ROLE_HOST, t0: host
+            r1: ROLE_PLAIN, t1: " isn't supported"
+        }
+    } else if status == "paused" {
+        if host.len() > 0 {
+            ev = Ev {
+                has: true, tone: TONE_MUTED, glyph: GLYPH_DASH, meta: "auto off", npart: 2
+                r0: ROLE_HOST, t0: host
+                r1: ROLE_PLAIN, t1: " left as is"
+            }
+        } else {
+            ev = Ev {
+                has: true, tone: TONE_MUTED, glyph: GLYPH_DASH, meta: "auto off", npart: 1
+                r0: ROLE_PLAIN, t0: "clipboard left as is"
+            }
+        }
+    } else {
+        ev = Ev {
+            has: true, tone: TONE_MUTED, glyph: GLYPH_DASH, meta: "not one link", npart: 1
+            r0: ROLE_PLAIN, t0: "copied text left alone"
+        }
+    }
+    s.ev = move ev
+    s.ev_rev = s.ev_rev.wrapping_add(1u64)
+    move replacement
+}
+
+// Returns the replacement to write back to the clipboard, or "".
+fn process_clipboard(mut s: State, raw: str, now_ns: u64) -> str {
+    let hash = hash_text(raw)
+    if s.last_valid && hash == s.last_hash { return "".clone() }
+    let since_write = age_of(s.own_valid, s.own_hash, hash, s.own_ns, now_ns)
+    let since_read = age_of(s.last_valid, s.last_hash, hash, s.last_ns, now_ns)
+    let input = std.bytes.of_str(raw)
+    let reply = fme.clipboard_check(input.view_of(), flags_of(s), since_write, since_read)
+    if reply == "duplicate" { return "".clone() }
+    s.last_hash = hash
+    s.last_valid = true
+    s.last_ns = now_ns
+    if reply == "echo" { return "".clone() }
+    s.own_valid = false
+    if reply == "clear" || reply.len() == 0 { return "".clone() }
+    let fixed = apply_reply(mut s, reply)
+    if fixed.len() > 0 {
+        s.own_hash = hash_text(fixed)
+        s.own_valid = true
+        s.own_ns = now_ns
+    }
+    move fixed
+}
+
+// --- view -------------------------------------------------------------------------------------
+
+fn role_rgb(tone: u8, role: u8) -> u32 {
+    if tone == TONE_MUTED {
+        if role == ROLE_HOST { 0x9a9a9a }
+        else if role == ROLE_ARROW { 0x8a8a8a }
+        else if role == ROLE_TO { 0x6f6f6f }
+        else { 0x727272 }
+    } else {
+        if role == ROLE_TO { 0xffffff }
+        else if role == ROLE_HOST { 0xb9b9b9 }
+        else if role == ROLE_ARROW { 0x8a8a8a }
+        else { 0x858585 }
+    }
+}
+
+fn glyph_rgb(tone: u8) -> u32 {
+    if tone == TONE_FIX { 0xffffff } else if tone == TONE_HINT { 0xc4c4c4 } else { 0x6a6a6a }
+}
+
+fn hovered_service(mut v: ui.View<Msg>) -> i64 {
+    let base = ui.key("root").child("panel").child("top").child("services")
+    let i: u64 = 0
+    while i < 8u64 {
+        if v.is_hovered(base.child("svc-${i}")) { return i.to_i64() }
+        i += 1u64
+    }
+    -1
+}
+
+fn switch_hovered(mut v: ui.View<Msg>) -> bool {
+    let sw = ui.key("root").child("panel").child("top").child("header").child("switch-wrap").child("pad").child("switch").child("action")
+    v.is_hovered(sw)
+}
+
+fn draw_header(s: State, mut v: ui.View<Msg>) {
+    let brand = v.style(ui.Style { font: ui.Font.sized(17.0, F_BRAND), color: .Some(c(0xffffff)) })
+    let auto_label = v.style(ui.Style { font: ui.Font.sized(12.0, F_UI), color: .Some(c(0xaaaaaa)) })
+    let hot = switch_hovered(mut v)
+    let knob = v.spring("switch-knob", if s.auto { 1.0 } else { 0.0 }, ui.motion.POP)
+    let travel = ui.nonneg_f32(knob) * 18.0
+    let halo_style = v.style(ui.Style {
+        radius: 16.0, bg: .Some(ui.Color.from_rgb(0xffffffu32, 0.07)),
+        opacity: if hot { 1.0 } else { 0.0 }, animate: true,
+        transition: .Curve(ui.motion.Spring { duration: 0.14, bounce: 0.0 }),
+    })
+    let track_style = v.style(ui.Style {
+        radius: 12.0,
+        bg: .Some(c(if s.auto { 0xffffff } else { 0x333333 })),
+        animate: true,
+        transition: .Curve(ui.motion.Spring { duration: 0.18, bounce: 0.0 }),
+    })
+    let knob_style = v.style(ui.Style {
+        radius: 9.0,
+        bg: .Some(c(if s.auto { 0x0b0b0b } else { 0xbbbbbb })),
+        animate: true,
+        transition: .Curve(ui.motion.Spring { duration: 0.25, bounce: 0.15 }),
+    })
+    let clear = ui.Color.clear()
+    let action_style = v.style(ui.Style {
+        bg: .Some(clear), hover_bg: .Some(clear), pressed_bg: .Some(clear),
+        color: .Some(clear), hover_color: .Some(clear), pressed_color: .Some(clear),
+    })
+    let update_label = if s.update_status == UPDATE_AVAILABLE {
+        "Update ${s.update_version}"
+    } else if s.update_status == UPDATE_INSTALLING {
+        "Updating..."
+    } else if s.update_status == UPDATE_FAILED {
+        "Retry update"
+    } else { "".clone() }
+    let update_pill = v.style(ui.Style {
+        radius: 5.0,
+        bg: .Some(c(0xffffff)),
+        pad: ui.Insets { left: 7.0, top: 0.0, right: 7.0, bottom: 0.0 },
+    })
+    let update_text = v.style(ui.Style {
+        font: ui.Font.sized(10.5, F_MONO),
+        color: .Some(c(0x101010)),
+    })
+    v.row("header", ui.Box { w: .Fill, h: .Fixed(39.6), gap: 12.0, align: .Center }) { mut v =>
+        v.image("brand-mark", ui.Size { w: 34.0, h: 34.0 }, s.imgs.mark)
+        v.decorative()
+        v.col("heading", ui.Box { w: .Fill, gap: 3.0 }) { mut v =>
+            v.row("brand-row", ui.Box { w: .Fill, h: .Hug, gap: 10.0, align: .Center }) { mut v =>
+                v.text("brand", "fix my embed", brand)
+                if s.update_status != UPDATE_IDLE {
+                    v.row("update-btn", ui.Box { w: .Hug, h: .Fixed(19.0), style: update_pill, align: .Center, justify: .Center }) { mut v =>
+                        if s.update_status != UPDATE_INSTALLING { v.on_click(.Update) }
+                        v.text("update-label", update_label, update_text)
+                    }
+                }
+            }
+            v.text("auto-label", "Auto-replace from clipboard", auto_label)
+            v.on_click(.ToggleAuto)
+        }
+        v.stack("switch-wrap", ui.Box { w: .Fixed(50.0), h: .Fixed(32.0) }) { mut v =>
+            v.rect("halo", ui.Box { w: .Fixed(50.0), h: .Fixed(32.0), style: halo_style })
+            v.col("pad", ui.Box {
+                w: .Fill, h: .Fill, align: .Center, justify: .Center,
+                pad: ui.Insets.all(4.0),
+            }) { mut v =>
+                v.stack("switch", ui.Box { w: .Fill, h: .Fill, style: track_style }) { mut v =>
+                    v.button_box("action", "Auto-replace from clipboard", .Fill, .Fill, action_style, .ToggleAuto)
+                    v.describe_switch(s.auto)
+                    v.row("slider", ui.Box {
+                        w: .Fill, h: .Fill, align: .Center, justify: .Start,
+                        pad: ui.Insets.all(3.0),
+                    }) { mut v =>
+                        v.spacer("knob-gap", .Fixed(travel), .Fixed(1.0))
+                        v.rect("knob", ui.Box { w: .Fixed(18.0), h: .Fixed(18.0), style: knob_style })
+                        v.decorative()
+                    }
+                }
+            }
+        }
+    }
+}
+
+fn draw_services(s: State, hover: i64, mut v: ui.View<Msg>) {
+    let base = ui.key("root").child("panel").child("top").child("services")
+    v.row("services", ui.Box { w: .Fill, h: .Fixed(39.0), gap: 0.0, align: .Center }) { mut v =>
+        let i: u64 = 0
+        while i < 8u64 {
+            let on = s.services[i]
+            let hot = v.is_hovered(base.child("svc-${i}"))
+            let fill_style = if !on {
+                v.style(ui.Style {
+                    radius: 10.0, border_w: 1.0, inherit_hover: true,
+                    bg: .Some(c(if hot { 0x1a1a1a } else { 0x161616 })),
+                    pressed_bg: .Some(c(0x111111)),
+                    border: .Some(c(if hot { 0x343434 } else { 0x202020 })),
+                    pressed_border: .Some(c(0x343434)),
+                })
+            } else if hot {
+                v.style(ui.Style {
+                    radius: 10.0, border_w: 1.0, inherit_hover: true,
+                    bg: .Some(c(0x262626)), pressed_bg: .Some(c(0x1f1f1f)),
+                    border: .Some(c(0x4a4a4a)), pressed_border: .Some(c(0x3e3e3e)),
+                })
+            } else {
+                v.style(ui.Style {
+                    radius: 10.0, border_w: 1.0, inherit_hover: true,
+                    bg: .Some(c(0x222222)), pressed_bg: .Some(c(0x1f1f1f)),
+                    gradient: .Some(ui.Gradient { from: c(0x252525), to: c(0x1d1d1d), vertical: true }),
+                    pressed_border: .Some(c(0x3e3e3e)),
+                    border: .Some(c(0x343434)),
+                })
+            }
+            let color_idx = if on { if hot { SV_ON_HOT } else { SV_ON } } else if hot { SV_OFF_HOT } else { SV_OFF }
+            let img = s.imgs.svc[i * 6u64 + color_idx]
+            v.stack("svc-${i}", ui.Box {
+                w: .Fill, h: .Fixed(39.0),
+                pad: ui.Insets { left: 3.0, top: 0.0, right: 3.0, bottom: 0.0 },
+            }) { mut v =>
+                v.on_click(.ToggleService(i))
+                v.describe(if on { ui.CHECKED } else { 0u8 }, "${NAMES[i]} to ${TO[i]}")
+                v.stack("tile", ui.Box { w: .Fill, h: .Fill, style: fill_style }) { mut v =>
+                    v.col("face", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center }) { mut v =>
+                        v.image("glyph", ui.Size { w: 18.0, h: 18.0 }, img)
+                        v.decorative()
+                    }
+                    if !on {
+                        let ink = if hot { c(0x8a8a8a) } else { c(0x6f6f6f) }
+                        v.col("off-mark", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center }) { mut v =>
+                            v.canvas_static("strike", ui.Size { w: 23.0, h: 23.0 }) { mut cnv =>
+                                let st = ui.canvas.StrokeStyle { width: 1.6, ink, caps: ui.CAP_ROUND }
+                                cnv.line(ui.canvas.Pt.new(2.7, 20.3), ui.canvas.Pt.new(20.3, 2.7), st)
+                            }
+                            v.decorative()
+                        }
+                    }
+                }
+            }
+            i += 1u64
+        }
+    }
+}
+
+fn draw_event(s: State, hover: i64, mut v: ui.View<Msg>) {
+    let ev = if hover >= 0 { ev_hint(s, hover.to_u64()) } else if s.ev.has { s.ev } else { ev_idle(s.auto) }
+    let hint_on: u8 = if hover >= 0 && s.services[hover.to_u64()] { 1u8 } else { 0u8 }
+    let idle_on: u8 = if s.auto { 1u8 } else { 0u8 }
+    let key = if hover >= 0 {
+        "hint-${hover}-${hint_on}"
+    } else if s.ev.has {
+        "last-${s.ev_rev}"
+    } else {
+        "idle-${idle_on}"
+    }
+    let bar_style = v.style(ui.Style { bg: .Some(c(0x0b0b0b)) })
+    let line_style = v.style(ui.Style {
+        pad: ui.Insets { left: 19.0, top: 0.0, right: 19.0, bottom: 0.0 },
+        fade_enter: true, fade_exit: true, enter_dy: 2.0,
+        transition: .Curve(ui.motion.Spring { duration: 0.16, bounce: 0.0 }),
+    })
+    let ev_font = ui.Font.sized(11.5, F_MONO)
+    let meta_style = v.style(ui.Style { font: ui.Font.sized(10.5, F_MONO), color: .Some(c(0x909090)) })
+    let s0 = v.style(ui.Style { font: ev_font, color: .Some(c(role_rgb(ev.tone, ev.r0))) })
+    let s1 = v.style(ui.Style { font: ev_font, color: .Some(c(role_rgb(ev.tone, ev.r1))) })
+    let s2 = v.style(ui.Style { font: ev_font, color: .Some(c(role_rgb(ev.tone, ev.r2))) })
+    let gc = glyph_rgb(ev.tone)
+    let dash_style = v.style(ui.Style { radius: 2.0, bg: .Some(c(gc)) })
+    v.col("event-bar", ui.Box { w: .Fill, h: .Fixed(43.0), style: bar_style }) { mut v =>
+        v.row("event-line-${key}", ui.Box { w: .Fill, h: .Fill, gap: 12.0, align: .Center, style: line_style }) { mut v =>
+            v.row("event-main", ui.Box { w: .Fill, gap: 7.0, align: .Center }) { mut v =>
+                v.col("event-glyph", ui.Box { w: .Fixed(14.0), h: .Fixed(14.0), align: .Center, justify: .Center }) { mut v =>
+                    if ev.glyph == GLYPH_CHECK {
+                        v.image("glyph-icon", ui.Size { w: 13.0, h: 13.0 }, s.imgs.check[ev.tone.to_u64()])
+                    } else if ev.glyph < 8u8 {
+                        let ci = if ev.tone == TONE_FIX { SV_ON_HOT } else if ev.tone == TONE_HINT { SV_HINT } else { SV_MUTED }
+                        v.image("glyph-icon", ui.Size { w: 13.0, h: 13.0 }, s.imgs.svc[ev.glyph.to_u64() * 6u64 + ci])
+                    } else {
+                        v.rect("glyph-dash", ui.Box { w: .Fixed(8.0), h: .Fixed(1.5), style: dash_style })
+                    }
+                    v.decorative()
+                }
+                v.row("parts", ui.Box { h: .Hug, gap: 0.0, align: .Baseline }) { mut v =>
+                    v.text("p0", ev.t0, s0)
+                    if ev.npart > 1u64 { v.text("p1", ev.t1, s1) }
+                    if ev.npart > 2u64 { v.text("p2", ev.t2, s2) }
+                }
+            }
+            v.text("event-meta", ev.meta, meta_style)
+        }
+    }
+}
+
+fn draw(s: State, hover: i64, mut v: ui.View<Msg>) {
+    v.key(ui.KeyIn.Escape, ui.Mods {}, Msg.Close)
+    let root_style = v.style(ui.Style {
+        pad: ui.Insets { left: 26.0, top: 26.0, right: 26.0, bottom: 28.0 },
+        opacity: s.opacity,
+    })
+    let panel_style = v.style(ui.Style {
+        bg: .Some(c(0x101010)), radius: 18.0, border_w: 1.0, border: .Some(c(0x303030)),
+        clip_children: true, shadow_blur: 18.0, shadow_dy: 8.0, shadow_alpha: 0.62,
+    })
+    let top_style = v.style(ui.Style {
+        pad: ui.Insets { left: 19.0, top: 19.0, right: 19.0, bottom: 0.0 },
+    })
+    let divider_style = v.style(ui.Style { bg: .Some(c(0x252525)) })
+    v.col("root", ui.Box { w: .Fill, h: .Fill, style: root_style }) { mut v =>
+        v.col("panel", ui.Box { w: .Fixed(PANEL_W), h: .Fixed(PANEL_H), style: panel_style }) { mut v =>
+            v.col("top", ui.Box { w: .Fill, h: .Fixed(134.6), style: top_style }) { mut v =>
+                draw_header(s, mut v)
+                v.spacer("svc-gap-top", .Fill, .Fixed(20.0))
+                draw_services(s, hover, mut v)
+                v.spacer("svc-gap-bottom", .Fill, .Fixed(17.0))
+            }
+            v.rect("divider", ui.Box { w: .Fill, h: .Fixed(1.0), style: divider_style })
+            draw_event(s, hover, mut v)
+        }
+    }
+}
+
+// --- update -----------------------------------------------------------------------------------
+
+fn on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Process, platform.Platform } {
+    match msg {
+        .ToggleAuto => {
+            s.auto = !s.auto
+            s.last_valid = false
+            if !s.auto {
+                s.pulse_start_ns = 0u64
+                s.pulse_frame = -1
+            }
+            save_settings(s)
+            refresh_tray(s)
+        }
+        .ToggleService(i) => {
+            if i < 8u64 {
+                s.services[i] = !s.services[i]
+                s.last_valid = false
+                save_settings(s)
+            }
+        }
+        .Poll => {
+            advance_fade(mut s, std.sys.Clock.now())
+        }
+        .Frame => {
+            advance_fade(mut s, std.sys.Clock.now())
+        }
+        .Close => {
+            if s.visible && s.shown {
+                s.focused_since_open = false
+                start_fade(mut s, 0.0, std.sys.Clock.now())
+            }
+        }
+        .Update => {
+            if s.update_status == UPDATE_AVAILABLE || s.update_status == UPDATE_FAILED {
+                let exists = try { std.sys.Fs.exists(s.update_offer_path)? } catch { _ => false }
+                if exists {
+                    let _ = try { std.sys.Fs.remove(s.update_apply_path)?; true } catch { _ => false }
+                    if fme.spawn_apply(s.update_offer_path.clone(), std.os.current_pid(), s.update_apply_path.clone()) {
+                        s.update_status = UPDATE_INSTALLING
+                    } else {
+                        s.update_status = UPDATE_FAILED
+                    }
+                } else {
+                    s.update_status = UPDATE_IDLE
+                    s.update_version = ""
+                }
+            }
+        }
+    }
+}
+
+// --- install and desktop integration ----------------------------------------------------------
+
+fn path_exists(path: str) -> bool needs { std.sys.Fs } {
+    try { std.sys.Fs.exists(path)? } catch { _ => false }
+}
+
+fn make_dir(path: str) needs { std.sys.Fs } {
+    if path.len() == 0 { return }
+    let _ = try { std.sys.Fs.make_dir_all(path)?; true } catch { _ => false }
+}
+
+fn remove_file_if(path: str) needs { std.sys.Fs } {
+    if path.len() == 0 { return }
+    let _ = try { std.sys.Fs.remove(path)?; true } catch { _ => false }
+}
+
+fn write_file(path: str, text: str) needs { std.sys.Fs } {
+    let parent = std.path.parent(path) ?? "."
+    make_dir(parent)
+    let bytes = std.bytes.of_str(text)
+    let _ = try { std.sys.Fs.write_atomic(path, bytes.view_of())?; true } catch { _ => false }
+}
+
+fn win_programs_dir() -> str needs { std.sys.Env } {
+    let appdata = try { std.os.env("APPDATA")? } catch { _ => "".clone() }
+    if appdata.len() == 0 { return "".clone() }
+    "${appdata}/Microsoft/Windows/Start Menu/Programs"
+}
+
+fn win_install_root() -> str needs { std.sys.Env } {
+    let local = try { std.os.env("LOCALAPPDATA")? } catch { _ => "".clone() }
+    if local.len() == 0 { return "".clone() }
+    "${local}/Programs/fix my embed"
+}
+
+fn win_refresh_shortcuts() needs { std.sys.Fs, std.sys.Env, platform.Platform } {
+    if !std.os.windows() { return }
+    let root = win_install_root()
+    let programs = win_programs_dir()
+    if root.len() == 0 || programs.len() == 0 { return }
+    let target = "${root}/fix-my-embed.exe"
+    if !path_exists(target) { return }
+    make_dir(programs)
+    let sm = "${programs}/fix my embed.lnk"
+    let _ = platform.create_shortcut(sm, target.clone(), "--show", root.clone(), "fix my embed")
+    let startup = "${programs}/Startup/fix my embed.lnk"
+    if path_exists(startup) {
+        let _ = platform.create_shortcut(startup, target, "", root, "fix my embed")
+    }
+}
+
+fn win_install_flow() -> bool needs { std.sys.Fs, std.sys.Env, std.sys.Process, platform.Platform } {
+    if !std.os.windows() { return false }
+    if !platform.has_overlay() { return false }
+    let prompt = "¿Quieres iniciar fix my embed con Windows?\n\nSe instalará para tu usuario y se abrirá al finalizar. Si eliges Sí, al iniciar sesión quedará en la bandeja del sistema."
+    let choice = platform.message("Instalar fix my embed", prompt, 1)
+    if choice == 0 { return true }
+    let startup = choice == 1
+    let root = win_install_root()
+    if root.len() == 0 {
+        let _ = platform.message("Instalar fix my embed", "No se encontró la carpeta de usuario.", 3)
+        return true
+    }
+    make_dir(root)
+    let target = "${root}/fix-my-embed.exe"
+    if platform.overlay_extract(target) != 1 {
+        let _ = platform.message("Instalar fix my embed", "No se pudo instalar fix my embed.", 3)
+        return true
+    }
+    let programs = win_programs_dir()
+    if programs.len() > 0 {
+        make_dir(programs)
+        let sm = "${programs}/fix my embed.lnk"
+        let _ = platform.create_shortcut(sm, target.clone(), "--show", root.clone(), "fix my embed")
+        let startup_link = "${programs}/Startup/fix my embed.lnk"
+        if startup {
+            make_dir("${programs}/Startup")
+            let _ = platform.create_shortcut(startup_link, target.clone(), "", root.clone(), "fix my embed")
+        } else {
+            remove_file_if(startup_link)
+        }
+    }
+    let launch_args: Vec<str> = ["--show".clone()]
+    if !fme.spawn_program(target, launch_args) {
+        let _ = platform.message("Instalar fix my embed", "Se instaló la aplicación, pero no se pudo abrir.", 3)
+    }
+    true
+}
+
+fn win_path_eq(a: str, b: str) -> bool {
+    if a.len() != b.len() { return false }
+    for i in 0..a.len() {
+        let ca = a.byte(i)
+        let cb = b.byte(i)
+        let na = if ca == 47u8 { 92u8 } else { ca }
+        let nb = if cb == 47u8 { 92u8 } else { cb }
+        if na >= 65u8 && na <= 90u8 { na = na + 32u8 }
+        if nb >= 65u8 && nb <= 90u8 { nb = nb + 32u8 }
+        if na != nb { return false }
+    }
+    true
+}
+
+fn win_uninstall_flow() needs { std.sys.Fs, std.sys.Env, std.sys.Process, platform.Platform } {
+    let root = win_install_root()
+    if root.len() == 0 { return }
+    let exe = fme.target_path()
+    if !win_path_eq(exe, "${root}/fix-my-embed.exe") { return }
+    let programs = win_programs_dir()
+    if programs.len() > 0 {
+        remove_file_if("${programs}/Startup/fix my embed.lnk")
+        remove_file_if("${programs}/fix my embed.lnk")
+    }
+    let _ = platform.request_quit()
+    platform.delete_later(root)
+}
+
+fn linux_data_home() -> str needs { std.sys.Env } {
+    let home = env_or("HOME", "")
+    env_or("XDG_DATA_HOME", "${home}/.local/share")
+}
+
+fn linux_config_home() -> str needs { std.sys.Env } {
+    let home = env_or("HOME", "")
+    env_or("XDG_CONFIG_HOME", "${home}/.config")
+}
+
+fn linux_install_root() -> str needs { std.sys.Env } {
+    "${linux_data_home()}/fix-my-embed"
+}
+
+fn desktop_text(target: str, autostart: bool) -> str {
+    let exec = if autostart { "\"${target}\"" } else { "\"${target}\" --show" }
+    let text = "[Desktop Entry]\nType=Application\nName=fix my embed\nComment=Rewrites copied social links into embed-friendly links\nExec=${exec}\nIcon=dev.rlow.fixmyembed\nTerminal=false\nStartupWMClass=dev.rlow.fixmyembed\nCategories=Utility;\n"
+    if autostart { text.push("X-GNOME-Autostart-enabled=true\n") }
+    text
+}
+
+fn linux_write_icon() needs { std.sys.Fs, std.sys.Env } {
+    let data = linux_data_home()
+    let dir = "${data}/icons/hicolor/scalable/apps"
+    make_dir(dir)
+    let bytes = app_svg_bytes()
+    if bytes.len() > 0 {
+        let path = "${dir}/dev.rlow.fixmyembed.svg"
+        let _ = try { std.sys.Fs.write_atomic(path, bytes.view_of())?; true } catch { _ => false }
+    }
+}
+
+fn linux_refresh_shortcuts() needs { std.sys.Fs, std.sys.Env } {
+    let root = linux_install_root()
+    let target = "${root}/fix-my-embed"
+    if !path_exists(target) { return }
+    let data = linux_data_home()
+    let app_entry = "${data}/applications/dev.rlow.fixmyembed.desktop"
+    write_file(app_entry.clone(), desktop_text(target.clone(), false))
+    let auto_entry = "${linux_config_home()}/autostart/dev.rlow.fixmyembed.desktop"
+    if path_exists(auto_entry) {
+        write_file(auto_entry.clone(), desktop_text(target.clone(), true))
+    }
+    linux_write_icon()
+}
+
+fn linux_install_flow() -> bool needs { std.sys.Fs, std.sys.Env, std.sys.Process, platform.Platform } {
+    if std.os.windows() { return false }
+    let prompt = "¿Quieres iniciar fix my embed con Linux?\n\nSe instalará para tu usuario y se abrirá al finalizar. Si eliges Sí, al iniciar sesión quedará en la bandeja del sistema."
+    let choice = platform.message("Instalar fix my embed", prompt, 2)
+    if choice == 0 { return true }
+    let root = linux_install_root()
+    let target = "${root}/fix-my-embed"
+    let exe = fme.target_path()
+    if exe.len() == 0 || exe == target { return true }
+    make_dir(root)
+    let copied = try { let _ = std.sys.Fs.copy_file(exe, target.clone())?; true } catch { _ => false }
+    if !copied {
+        let _ = platform.message("Instalar fix my embed", "No se pudo instalar fix my embed.", 3)
+        return true
+    }
+    let _ = platform.chmod_exec(target.clone())
+    linux_refresh_shortcuts()
+    let auto_entry = "${linux_config_home()}/autostart/dev.rlow.fixmyembed.desktop"
+    if choice == 1 {
+        write_file(auto_entry, desktop_text(target.clone(), true))
+    } else {
+        remove_file_if(auto_entry)
+    }
+    let launch_args: Vec<str> = ["--show".clone()]
+    let _ = fme.spawn_program(target, launch_args)
+    true
+}
+
+fn linux_uninstall_flow() needs { std.sys.Fs, std.sys.Env, std.sys.Process, platform.Platform } {
+    if std.os.windows() { return }
+    let root = linux_install_root()
+    let target = "${root}/fix-my-embed"
+    if fme.target_path() != target { return }
+    let data = linux_data_home()
+    remove_file_if("${data}/applications/dev.rlow.fixmyembed.desktop")
+    remove_file_if("${data}/icons/hicolor/scalable/apps/dev.rlow.fixmyembed.svg")
+    remove_file_if("${linux_config_home()}/autostart/dev.rlow.fixmyembed.desktop")
+    platform.delete_later(root)
+}
+
+fn write_result(path: str, text: str) needs { std.sys.Fs } {
+    let bytes = std.bytes.of_str(text)
+    let _ = try { std.sys.Fs.write_atomic(path, bytes.view_of())?; true } catch { _ => false }
+}
+
+fn update_apply_child(offer_path: str, parent_pid: u32, result_path: str) needs { std.sys.Fs, std.sys.Env, std.sys.Process, platform.Platform } {
+    let prepared = fme.apply_prepare(offer_path.clone(), parent_pid)
+    if prepared is .None {
+        write_result(result_path, "fail\n")
+        return
+    }
+    let plan = match prepared { .Some(p) => p, .None => return }
+    let binary_like = plan.kind is .Binary || plan.kind is .AppImage
+    write_result(result_path, "ready\n")
+    let _ = platform.wait_pid(parent_pid, 30000u32)
+    if binary_like {
+        if platform.replace_file(plan.staged.clone(), plan.target.clone()) {
+            let _ = fme.launch_updated(plan.program.clone(), plan.kind)
+        } else {
+            let _ = fme.launch_updated(plan.target.clone(), plan.kind)
+        }
+    } else {
+        let _ = fme.launch_updated(plan.program.clone(), plan.kind)
+    }
+    fme.cleanup_plan(plan)
+}
+
+fn app_main() -> u8 needs { ui.WindowHost, platform.Platform, std.sys.Clock, std.sys.Fs, std.sys.Env, std.sys.Process } {
+    let args = std.os.args()
+    let first = if args.len() > 0 { args[0].clone() } else { "".clone() }
+    if first == "--update-check" && args.len() >= 2 {
+        let _ = fme.check_to_file(args[1].clone())
+        return 0u8
+    }
+    if first == "--update-apply" && args.len() >= 4 {
+        let pid: u64 = try { std.num.parse_u64(args[2])? } catch { _ => 0u64 }
+        update_apply_child(args[1].clone(), pid.to_u32(), args[3].clone())
+        return 0u8
+    }
+    if std.os.windows() {
+        if first == "--uninstall" {
+            win_uninstall_flow()
+            return 0u8
+        }
+        if first == "--updated" {
+            win_refresh_shortcuts()
+        } else if first.len() == 0 {
+            if win_install_flow() { return 0u8 }
+        }
+    } else {
+        if first == "--uninstall" {
+            linux_uninstall_flow()
+            return 0u8
+        }
+        if first == "--updated" {
+            linux_refresh_shortcuts()
+        } else if first == "--install" {
+            if linux_install_flow() { return 0u8 }
+        }
+    }
+    if !platform.single_instance() { return 0u8 }
+    let force_show = first == "--show" || first == "--updated"
+    run_app(force_show)
+}
+
+// --- app loop ---------------------------------------------------------------------------------
+
+fn register_font(mut sh: ui.Window, face: u8, name1: str, name2: str, name3: str, name4: str, weight: u8) needs { ui.WindowHost } {
+    let ok = sh.font(face, name1, weight)
+    if !ok { ok = sh.font(face, name2, weight) }
+    if !ok { ok = sh.font(face, name3, weight) }
+    if !ok { let _ = sh.font(face, name4, weight) }
+}
+
+fn center_origin(mut sh: ui.Window, mut s: State) needs { ui.WindowHost } {
+    let dm: Option<ui.DisplayMetrics> = match sh.display_at_pointer() {
+        .Some(m) => Option<ui.DisplayMetrics>.Some { value: m },
+        .None => sh.window_display()
+    }
+    if dm is .Some(m) {
+        let vis = m.visible_rect()
+        if vis.w > 1.0 && vis.h > 1.0 {
+            s.origin_x = vis.x + (vis.w - W) * 0.5
+            s.origin_y = vis.y + (vis.h - H) * 0.5
+            s.centered = true
+        }
+    }
+}
+
+fn setup_window(mut r: ui.app.Runner<ui.app.Main, Msg>, mut s: State, start_visible: bool) needs { ui.WindowHost, std.sys.Clock } {
+    r.with_window(ui.app.MAIN, |mut sh| {
+        register_font(mut sh, F_BRAND, "Segoe UI", "Inter", "DejaVu Sans", "Liberation Sans", 2u8)
+        register_font(mut sh, F_UI, "Segoe UI", "Inter", "DejaVu Sans", "Liberation Sans", 0u8)
+        register_font(mut sh, F_MONO, "Cascadia Mono", "Consolas", "JetBrains Mono", "DejaVu Sans Mono", 0u8)
+    })
+    r.with_window(ui.app.MAIN, |mut sh| {
+        s.imgs = upload_all(mut sh)
+        center_origin(mut sh, mut s)
+    })
+    if start_visible {
+        start_fade(mut s, 1.0, std.sys.Clock.now())
+        s.activate_pending = true
+    }
+    r.invalidate(ui.app.MAIN)
+}
+
+fn open_panel(mut r: ui.app.Runner<ui.app.Main, Msg>, mut s: State, now: u64) needs { ui.WindowHost, platform.Platform } {
+    if s.shown {
+        let _ = platform.activate_window()
+        return
+    }
+    r.with_window(ui.app.MAIN, |mut sh| {
+        center_origin(mut sh, mut s)
+    })
+    s.focused_since_open = false
+    s.last_blur_ns = 0u64
+    s.activate_pending = true
+    start_fade(mut s, 1.0, now)
+    r.invalidate(ui.app.MAIN)
+}
+
+fn close_panel(mut s: State, now: u64) {
+    s.focused_since_open = false
+    if s.shown {
+        start_fade(mut s, 0.0, now)
+    }
+}
+
+fn sync_focus(mut r: ui.app.Runner<ui.app.Main, Msg>, mut s: State, now: u64) needs { ui.WindowHost } {
+    if !s.shown { return }
+    let wi = r.window(ui.app.MAIN)
+    if wi is .Some(info) {
+        if info.focused {
+            s.focused_since_open = true
+        } else if s.focused_since_open {
+            s.focused_since_open = false
+            s.last_blur_ns = now
+            start_fade(mut s, 0.0, now)
+        }
+    }
+}
+
+fn poll_clipboard(mut r: ui.app.Runner<ui.app.Main, Msg>, mut s: State) needs { ui.WindowHost, std.sys.Clock, platform.Platform } {
+    let now = std.sys.Clock.now()
+    let poll_ns: u64 = if s.auto || s.visible { 100000000u64 } else { 500000000u64 }
+    if s.last_poll_ns != 0u64 && now >= s.last_poll_ns && now - s.last_poll_ns < poll_ns { return }
+    s.last_poll_ns = now
+    let raw = ""
+    let got = false
+    r.with_window(ui.app.MAIN, |mut sh| {
+        if sh.clipboard_read() is .Some(text) {
+            raw = move text
+            got = true
+        }
+    })
+    if !got { return }
+    let rev0 = s.ev_rev
+    let fixed = process_clipboard(mut s, raw, now)
+    if fixed.len() > 0 {
+        r.with_window(ui.app.MAIN, |mut sh| {
+            let _ = sh.clipboard_write(fixed)
+        })
+        start_pulse(mut s, now)
+    }
+    if s.ev_rev != rev0 { r.invalidate(ui.app.MAIN) }
+}
+
+fn run_app(force_show: bool) -> u8 needs { ui.WindowHost, platform.Platform, std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Process } {
+    platform.prefer_software()
+    let r = ui.app.Runner.open<ui.app.Main, Msg>()
+    defer r.close()
+    let s = State {}
+    load_settings(mut s)
+    let now0 = std.sys.Clock.now()
+    init_updates(mut s, now0)
+    s.reduced_motion = platform.reduced_motion()
+    let tray_ok = platform.tray_init()
+    s.tray_ok = tray_ok
+    if tray_ok {
+        let _ = platform.tray_set_tooltip("fix my embed")
+        refresh_tray(s)
+    }
+    let start_visible = force_show || !tray_ok
+    if start_visible { s.visible = true }
+    let opened = false
+    let clean = true
+    defer { if !clean { r.abort_turn() } }
+
+    while !r.should_exit() {
+        clean = false
+        let now = std.sys.Clock.now()
+        let op0 = s.opacity
+        advance_fade(mut s, now)
+        if s.opacity != op0 { r.invalidate(ui.app.MAIN) }
+        if s.quit_when_gone && !s.visible && s.fade_start == 0u64 { clean = true; return 0u8 }
+        let tray_events: u64 = 0u64
+        while tray_events < 8u64 {
+            let ev = platform.tray_poll()
+            if ev == 0 { break }
+            if ev == 1 {
+                let since = if s.last_blur_ns == 0u64 { 1000000000.0 } else if now > s.last_blur_ns { (now - s.last_blur_ns).to_f64() / 1000000000.0 } else { 0.0 }
+                let action = fme.tray_action(s.shown, since)
+                if action == "open" {
+                    open_panel(mut r, mut s, now)
+                } else if action == "close" {
+                    close_panel(mut s, now)
+                }
+            } else if ev == 2 {
+                open_panel(mut r, mut s, now)
+            } else if ev == 3 {
+                s.quit_when_gone = true
+                if s.shown || s.visible { start_fade(mut s, 0.0, now) }
+            } else if ev == 4 {
+                s.tray_ok = true
+                let _ = platform.tray_set_tooltip("fix my embed")
+                refresh_tray(s)
+            }
+            tray_events += 1u64
+        }
+        tick_pulse(mut s, now)
+        if poll_updates(mut s, now) { r.invalidate(ui.app.MAIN) }
+        r.sh.clear()
+        r.sh.window_with(ui.app.MAIN, "fix my embed", ui.app.WindowSpec {
+            kind: .FloatingPanel {
+                size: ui.app.Size.new(W, H)
+                origin: if s.centered {
+                    Option<ui.app.Point>.Some { value: ui.app.Point.new(s.origin_x, s.origin_y) }
+                } else {
+                    Option<ui.app.Point>.None
+                }
+                focus: ui.PanelFocus.Activating
+                close: .Hide
+                visible: s.visible
+            }
+        })
+        let poll_ms: i64 = if s.auto || s.visible { 100 } else { 500 }
+        r.sh.every("clipboard-poll", std.time.millis(poll_ms), Msg.Poll)
+        if s.fade_start != 0u64 || s.pulse_start_ns != 0u64 {
+            r.sh.every("frame-tick", std.time.millis(16i64), Msg.Frame)
+        }
+        r.reconcile_windows()
+        if !opened {
+            if !r.is_open(ui.app.MAIN) { clean = true; return 2u8 }
+            opened = true
+            setup_window(mut r, mut s, start_visible)
+        }
+        if s.activate_pending {
+            s.activate_pending = false
+            let _ = platform.activate_window()
+        }
+        sync_focus(mut r, mut s, now)
+        poll_clipboard(mut r, mut s)
+        let pump = r.begin_pre_shell()
+        loop {
+            match move pump {
+                .Done => {
+                    if r.is_post_route() { break }
+                    if r.check_quit_after_step() { clean = true; return 0u8 }
+                    if r.take_shell_then_step() {
+                        let sp = r.begin_step()
+                        if !(sp is .Done) {
+                            pump = move sp
+                            continue
+                        }
+                    }
+                    let qp = r.maybe_queue_quit()
+                    if !(qp is .Done) {
+                        pump = move qp
+                        continue
+                    }
+                    r.reconcile_wakes()
+                    r.begin_post_route()
+                    pump = r.poll_and_begin_route()
+                }
+                .Draw { slot } => {
+                    let leased = r.take_slot(slot)
+                    if move leased is .Some(lw) {
+                        defer r.restore_slot(slot, move lw)
+                        let hover = hovered_service(mut lw.session.scene.draft)
+                        ensure_icons(mut lw.sh, mut s, hover)
+                        draw(s, hover, mut lw.session.scene.draft)
+                    }
+                    pump = r.after_draw()
+                }
+                .On { slot, msg } => {
+                    let sink = r.begin_on_any(slot)
+                    on(mut s, move msg, mut sink)
+                    pump = r.end_on_any(slot, move sink)
+                }
+                .ShellChange { .. } => {
+                    pump = .Done
+                }
+            }
+        }
+        clean = true
+    }
+    0u8
+}
+
+pub fn main() -> u8 needs { std.sys.Clock, std.sys.Fs, std.sys.Env, std.sys.Process } {
+    provide { ui.WindowHost, platform.Platform } { app_main() }
+}
