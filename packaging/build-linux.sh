@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Builds the Linux app with the Blood toolchain and packages every release format.
-# Set BLOOD_SRC to a Blood 0.0.19 source checkout (contains pkg/ui).
+# Set BLOOD_SRC to a Blood 0.0.20 source checkout (contains pkg/ui).
 set -euo pipefail
 repo=$(cd "$(dirname "$0")/.." && pwd)
 blood_src=${BLOOD_SRC:?Set BLOOD_SRC to a Blood source checkout}

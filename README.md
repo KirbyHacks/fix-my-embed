@@ -8,7 +8,7 @@
 
 <p align="center">
   <a href="#install"><img alt="Windows and Linux" src="https://img.shields.io/badge/Windows_%C2%B7_Linux-x86__64-353535?style=flat-square&amp;labelColor=191919"></a>
-  <a href="#build"><img alt="Written in Blood" src="https://img.shields.io/badge/Blood-0.0.19-353535?style=flat-square&amp;labelColor=191919"></a>
+  <a href="#build"><img alt="Written in Blood" src="https://img.shields.io/badge/Blood-0.0.20-353535?style=flat-square&amp;labelColor=191919"></a>
   <a href="LICENSE"><img alt="MIT license" src="https://img.shields.io/badge/license-MIT-353535?style=flat-square&amp;labelColor=191919"></a>
 </p>
 
@@ -55,9 +55,9 @@ Clipboard contents stay on your device. Set `FME_NO_UPDATE=1` before launch to d
 
 ## Usage
 
-Click the tray icon to pause auto-replace or toggle individual sites. Hover over a site to see its replacement domain. Press <kbd>Esc</kbd> to close the panel.
+Click the tray icon to open or close the panel. Use the switch to pause auto-replace, click a site to toggle it, or press <kbd>Esc</kbd> to close the panel. Hover over a site to see its replacement domain. Preferences are saved immediately and restored on the next launch.
 
-Messages with text, multiple links and links that already use a preview domain stay unchanged.
+Messages with text, multiple links and links that already use a preview domain stay unchanged. Unsupported clipboard contents are never shown in the panel.
 
 The app rewrites links locally and saves only your preferences. When you share a rewritten link, the chat app or anyone opening it may contact the third-party service below.
 
@@ -74,7 +74,7 @@ TikTok short links keep their `vm.` or `vt.` prefix.
 
 ## Build
 
-The app is written in [Blood](https://github.com/anomalyco/blood) 0.0.19. Install `blood` and a C compiler with its linker (`gcc` or Clang 16+), and point `BLOOD_SRC` at a Blood source checkout that contains `pkg/ui`. The app code lives in `blood/`, `platform/` and `panel/`; the build scripts sync those packages into the checkout and compile `panel.main`.
+The app is written in [Blood](https://github.com/anomalyco/blood) 0.0.20. Install `blood` and a C compiler with its linker (`gcc` or Clang 16+), and point `BLOOD_SRC` at a Blood source checkout that contains `pkg/ui`. The app code lives in `blood/`, `platform/` and `panel/`; the build scripts sync those packages into the checkout and compile `panel.main`.
 
 Linux:
 
@@ -99,7 +99,7 @@ $env:BLOOD_SRC = "C:\path\to\blood"
 powershell -File packaging\build-windows.ps1
 ```
 
-This writes `fix-my-embed.exe`, the self-extracting `fix-my-embed-windows-x86_64-setup.exe` and the portable ZIP to `dist\windows\`. The setup payload uses the `FMESETUP` trailer read by `platform/windows/platform_win.c`.
+This writes `fix-my-embed.exe`, the self-extracting `fix-my-embed-windows-x86_64-setup.exe` and the portable ZIP to `dist\windows\`. The executable embeds the app icon, manifest and version resource, and runs as a GUI app without a console window. The setup payload uses the `FMESETUP` trailer read by `platform/windows/platform_win.c`.
 
 Tests in the Blood packages run with `blood test` from the same synced checkout:
 
