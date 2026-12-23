@@ -1217,6 +1217,10 @@ fn run_app(force_show: bool) -> u8 needs { ui.WindowHost, platform.Platform, std
             } else if ev == 3 {
                 s.quit_when_gone = true
                 if s.shown || s.visible { start_fade(mut s, 0.0, now) }
+            } else if ev == 4 {
+                s.tray_ok = true
+                let _ = platform.tray_set_tooltip("fix my embed")
+                refresh_tray(s)
             }
             tray_events += 1u64
         }

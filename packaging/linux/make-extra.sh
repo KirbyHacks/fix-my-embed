@@ -57,7 +57,7 @@ Section: utils
 Priority: optional
 Architecture: amd64
 Installed-Size: $INSTALLED_KIB
-Depends: curl, pkexec, libc6 (>= 2.35), libgcc-s1, libfontconfig1, libxcb1, libxkbcommon0, libxkbcommon-x11-0, libvulkan1
+Depends: curl, pkexec, libc6 (>= 2.35), libgcc-s1, libdbus-1-3, libfontconfig1, libfreetype6, libharfbuzz0b, libwayland-client0, libxcb1, libxcb-randr0, libxkbcommon0, libxkbcommon-x11-0, libvulkan1
 Recommends: mesa-vulkan-drivers
 Maintainer: rLow <rLow@users.noreply.github.com>
 Description: tray app that rewrites copied social links into embed-friendly links
@@ -89,9 +89,13 @@ depend = polkit
 depend = glibc
 depend = gcc-libs
 depend = fontconfig
+depend = freetype2
+depend = harfbuzz
 depend = libxcb
 depend = libxkbcommon
 depend = libxkbcommon-x11
+depend = wayland
+depend = dbus
 depend = vulkan-icd-loader
 optdepend = vulkan-radeon: AMD Vulkan driver
 optdepend = vulkan-intel: Intel Vulkan driver

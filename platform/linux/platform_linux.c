@@ -27,6 +27,16 @@ static int g_has_icon;
 static int g_listen_fd = -1;
 static int g_lock_fd = -1;
 static char g_name[128];
+static int g_watcher_ready;
+static char g_watcher_owner[64];
+static uint64_t g_last_watch_check_ms;
+static char g_tooltip[128] = "fix my embed";
+
+static uint64_t now_ms(void) {
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return (uint64_t)ts.tv_sec * 1000u + (uint64_t)ts.tv_nsec / 1000000u;
+}
 
 static void push_event(int ev) {
     int next = (g_qtail + 1) % QCAP;
@@ -109,7 +119,8 @@ static void append_pixmaps(DBusMessageIter *it) {
         dbus_message_iter_append_basic(&st, DBUS_TYPE_INT32, &h);
         dbus_message_iter_open_container(&st, DBUS_TYPE_ARRAY, "y", &bytes);
         int len = (int)(g_icon_w * g_icon_h * 4u);
-        dbus_message_iter_append_fixed_array(&bytes, DBUS_TYPE_BYTE, &g_icon, len);
+        const uint8_t *px = g_icon;
+        dbus_message_iter_append_fixed_array(&bytes, DBUS_TYPE_BYTE, &px, len);
         dbus_message_iter_close_container(&st, &bytes);
         dbus_message_iter_close_container(&arr, &st);
     }
@@ -158,7 +169,7 @@ static void append_sni_prop(DBusMessageIter *dict, const char *key, int kind) {
         const char *empty = "";
         dbus_message_iter_append_basic(&st, DBUS_TYPE_STRING, &empty);
         append_pixmaps(&st);
-        const char *tt = "fix my embed";
+        const char *tt = g_tooltip;
         dbus_message_iter_append_basic(&st, DBUS_TYPE_STRING, &tt);
         dbus_message_iter_append_basic(&st, DBUS_TYPE_STRING, &empty);
         dbus_message_iter_close_container(&var, &st);
@@ -262,7 +273,7 @@ static void handle_properties(DBusMessage *msg) {
                 const char *empty = "";
                 dbus_message_iter_append_basic(&st, DBUS_TYPE_STRING, &empty);
                 append_pixmaps(&st);
-                const char *tt = "fix my embed";
+                const char *tt = g_tooltip;
                 dbus_message_iter_append_basic(&st, DBUS_TYPE_STRING, &tt);
                 dbus_message_iter_append_basic(&st, DBUS_TYPE_STRING, &empty);
                 dbus_message_iter_close_container(&var, &st);
@@ -368,13 +379,16 @@ static void handle_menu_method(DBusMessage *msg) {
     } else if (strcmp(name, "Event") == 0) {
         int32_t id = 0; const char *ev = NULL;
         DBusMessageIter it;
-        dbus_message_iter_init(msg, &it);
-        dbus_message_iter_get_basic(&it, &id);
-        dbus_message_iter_next(&it);
-        dbus_message_iter_get_basic(&it, &ev);
-        if (ev && strcmp(ev, "clicked") == 0) {
-            if (id == 1) push_event(2);
-            else if (id == 2) push_event(3);
+        if (dbus_message_iter_init(msg, &it) && dbus_message_iter_get_arg_type(&it) == DBUS_TYPE_INT32) {
+            dbus_message_iter_get_basic(&it, &id);
+            dbus_message_iter_next(&it);
+            if (dbus_message_iter_get_arg_type(&it) == DBUS_TYPE_STRING) {
+                dbus_message_iter_get_basic(&it, &ev);
+                if (ev && strcmp(ev, "clicked") == 0) {
+                    if (id == 1) push_event(2);
+                    else if (id == 2) push_event(3);
+                }
+            }
         }
         reply = dbus_message_new_method_return(msg);
     } else if (strcmp(name, "EventGroup") == 0 || strcmp(name, "AboutToShow") == 0 || strcmp(name, "AboutToShowGroup") == 0) {
@@ -432,24 +446,74 @@ static DBusHandlerResult msg_filter(DBusConnection *conn, DBusMessage *msg, void
     return DBUS_HANDLER_RESULT_NOT_YET_HANDLED;
 }
 
-static void register_watcher(void) {
-    if (!g_conn) return;
+static int register_watcher(void) {
+    if (!g_conn) return 0;
     DBusMessage *m = dbus_message_new_method_call("org.kde.StatusNotifierWatcher", "/StatusNotifierWatcher", "org.kde.StatusNotifierWatcher", "RegisterStatusNotifierItem");
-    if (!m) return;
+    if (!m) return 0;
     const char *name = g_name;
     dbus_message_append_args(m, DBUS_TYPE_STRING, &name, DBUS_TYPE_INVALID);
-    DBusMessage *r = dbus_connection_send_with_reply_and_block(g_conn, m, 1000, NULL);
+    DBusError err;
+    dbus_error_init(&err);
+    DBusMessage *r = dbus_connection_send_with_reply_and_block(g_conn, m, 1000, &err);
+    int ok = r != NULL;
     if (r) dbus_message_unref(r);
+    if (dbus_error_is_set(&err)) { dbus_error_free(&err); ok = 0; }
     dbus_message_unref(m);
+    return ok;
+}
+
+static int watcher_owner(char *out, size_t cap) {
+    DBusMessage *m = dbus_message_new_method_call("org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus", "GetNameOwner");
+    if (!m) return 0;
+    const char *name = "org.kde.StatusNotifierWatcher";
+    dbus_message_append_args(m, DBUS_TYPE_STRING, &name, DBUS_TYPE_INVALID);
+    DBusError err;
+    dbus_error_init(&err);
+    DBusMessage *r = dbus_connection_send_with_reply_and_block(g_conn, m, 1000, &err);
+    int ok = 0;
+    if (r && dbus_message_get_type(r) == DBUS_MESSAGE_TYPE_METHOD_RETURN) {
+        const char *s = NULL;
+        if (dbus_message_get_args(r, NULL, DBUS_TYPE_STRING, &s, DBUS_TYPE_INVALID) && s) {
+            snprintf(out, cap, "%s", s);
+            ok = 1;
+        }
+    }
+    if (r) dbus_message_unref(r);
+    if (dbus_error_is_set(&err)) dbus_error_free(&err);
+    dbus_message_unref(m);
+    return ok;
+}
+
+// Watchers often appear after login apps or restart with the panel; register again when that happens.
+static void refresh_watcher(int force, int notify) {
+    if (!g_conn) return;
+    uint64_t now = now_ms();
+    if (!force && now < g_last_watch_check_ms + 1000u) return;
+    g_last_watch_check_ms = now;
+    char owner[64];
+    if (!watcher_owner(owner, sizeof(owner))) {
+        g_watcher_ready = 0;
+        g_watcher_owner[0] = 0;
+        return;
+    }
+    if (strcmp(owner, g_watcher_owner) != 0) {
+        g_watcher_ready = 0;
+        g_watcher_owner[0] = 0;
+    }
+    if (!g_watcher_ready && register_watcher()) {
+        g_watcher_ready = 1;
+        snprintf(g_watcher_owner, sizeof(g_watcher_owner), "%s", owner);
+        if (notify) push_event(4);
+    }
 }
 
 int32_t fme_plat_tray_init(void) {
-    if (g_conn) return 1;
+    if (g_conn) return g_watcher_ready;
     DBusError err;
     dbus_error_init(&err);
     dbus_threads_init_default();
     g_conn = dbus_bus_get(DBUS_BUS_SESSION, &err);
-    if (!g_conn || dbus_error_is_set(&err)) { if (dbus_error_is_set(&err)) dbus_error_free(&err); g_conn = NULL; return 0; }
+    if (!g_conn || dbus_error_is_set(&err)) { if (dbus_error_is_set(&err)) dbus_error_free(&err); if (g_conn) { dbus_connection_unref(g_conn); g_conn = NULL; } return 0; }
     dbus_connection_set_exit_on_disconnect(g_conn, FALSE);
     snprintf(g_name, sizeof(g_name), "org.kde.StatusNotifierItem-%d-1", (int)getpid());
     dbus_bus_request_name(g_conn, g_name, DBUS_NAME_FLAG_DO_NOT_QUEUE, &err);
@@ -457,11 +521,11 @@ int32_t fme_plat_tray_init(void) {
     static DBusObjectPathVTable vt = { .message_function = msg_filter };
     dbus_connection_register_object_path(g_conn, "/StatusNotifierItem", &vt, NULL);
     dbus_connection_register_object_path(g_conn, "/MenuBar", &vt, NULL);
-    int has = dbus_bus_name_has_owner(g_conn, "org.kde.StatusNotifierWatcher", &err);
-    if (dbus_error_is_set(&err)) { dbus_error_free(&err); has = 0; }
-    if (!has) return 0;
-    register_watcher();
-    return 1;
+    g_watcher_ready = 0;
+    g_watcher_owner[0] = 0;
+    g_last_watch_check_ms = 0;
+    refresh_watcher(1, 0);
+    return g_watcher_ready;
 }
 
 int32_t fme_plat_tray_set_icon(const uint8_t *rgba, size_t len, uint32_t w, uint32_t h) {
@@ -480,7 +544,32 @@ int32_t fme_plat_tray_set_icon(const uint8_t *rgba, size_t len, uint32_t w, uint
     return 1;
 }
 
-int32_t fme_plat_tray_set_tooltip(const uint8_t *text, size_t n) { (void)text; (void)n; return 1; }
+int32_t fme_plat_tray_set_tooltip(const uint8_t *text, size_t n) {
+    if (!text || n == 0) return 0;
+    size_t k = n < sizeof(g_tooltip) - 1 ? n : sizeof(g_tooltip) - 1;
+    memcpy(g_tooltip, text, k);
+    g_tooltip[k] = 0;
+    if (g_conn) {
+        DBusMessage *sig = dbus_message_new_signal("/StatusNotifierItem", "org.freedesktop.DBus.Properties", "PropertiesChanged");
+        if (sig) {
+            DBusMessageIter it, dict, inv;
+            dbus_message_iter_init_append(sig, &it);
+            const char *iface = "org.kde.StatusNotifierItem";
+            dbus_message_iter_append_basic(&it, DBUS_TYPE_STRING, &iface);
+            dbus_message_iter_open_container(&it, DBUS_TYPE_ARRAY, "{sv}", &dict);
+            append_sni_prop(&dict, "ToolTip", 5);
+            dbus_message_iter_close_container(&it, &dict);
+            dbus_message_iter_open_container(&it, DBUS_TYPE_ARRAY, "s", &inv);
+            dbus_message_iter_close_container(&it, &inv);
+            dbus_connection_send(g_conn, sig, NULL);
+            dbus_message_unref(sig);
+        }
+        DBusMessage *nt = dbus_message_new_signal("/StatusNotifierItem", "org.kde.StatusNotifierItem", "NewToolTip");
+        if (nt) { dbus_connection_send(g_conn, nt, NULL); dbus_message_unref(nt); }
+        dbus_connection_flush(g_conn);
+    }
+    return 1;
+}
 
 static void poll_listener(void) {
     if (g_listen_fd < 0) return;
@@ -495,7 +584,10 @@ static void poll_listener(void) {
 }
 
 int32_t fme_plat_tray_poll(void) {
-    if (g_conn) dbus_connection_read_write_dispatch(g_conn, 0);
+    if (g_conn) {
+        dbus_connection_read_write_dispatch(g_conn, 0);
+        refresh_watcher(0, 1);
+    }
     poll_listener();
     return pop_event();
 }

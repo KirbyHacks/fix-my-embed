@@ -74,15 +74,23 @@ TikTok short links keep their `vm.` or `vt.` prefix.
 
 ## Build
 
-The app is written in [Blood](https://github.com/anomalyco/blood) 0.0.19. Install `blood` and Clang 16+ for the target platform, and point `BLOOD_SRC` at a Blood source checkout that contains `pkg/ui`. The app code lives in `blood/`, `platform/` and `panel/`; the build scripts sync those packages into the checkout and compile `panel.main`.
+The app is written in [Blood](https://github.com/anomalyco/blood) 0.0.19. Install `blood` and a C compiler with its linker (`gcc` or Clang 16+), and point `BLOOD_SRC` at a Blood source checkout that contains `pkg/ui`. The app code lives in `blood/`, `platform/` and `panel/`; the build scripts sync those packages into the checkout and compile `panel.main`.
 
 Linux:
+
+```sh
+sudo apt install build-essential libdbus-1-dev libwayland-dev libxkbcommon-dev \
+  libxcb1-dev libxcb-randr0-dev libharfbuzz-dev libfontconfig-dev \
+  libfreetype-dev libvulkan-dev dpkg-dev libarchive-tools zstd
+```
+
+Also install wgpu-native v29 headers in `/usr/local/include/webgpu` and `libwgpu_native.so` in `/usr/local/lib`; no distribution package provides them. Then build:
 
 ```sh
 BLOOD_SRC=/path/to/blood bash packaging/build-linux.sh
 ```
 
-This writes the binary, setup packages and AppImage to `dist/linux/`. Packaging needs `dpkg-deb`, `bsdtar` and `zstd`; set `APPIMAGETOOL` for the AppImage.
+This writes the binary, setup packages and AppImage to `dist/linux/`. Packaging needs `dpkg-deb`, `bsdtar` and `zstd`; set `APPIMAGETOOL` for the AppImage. The binary links `libwgpu_native.so`, `libdbus-1.so.3`, `libwayland-client.so.0`, `libxkbcommon.so.0`, `libxcb.so.1`, `libxcb-randr.so.0`, `libharfbuzz.so.0`, `libfontconfig.so.1` and `libfreetype.so.6`.
 
 Windows PowerShell:
 

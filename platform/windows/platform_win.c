@@ -33,6 +33,8 @@ static HANDLE g_mutex;
 static ATOM g_class;
 static int g_queue[32];
 static int g_qhead, g_qtail;
+static DWORD g_last_left_click_ms;
+static DWORD g_last_right_click_ms;
 
 static void push_event(int ev) {
     int next = (g_qtail + 1) % 32;
@@ -94,10 +96,19 @@ static LRESULT CALLBACK tray_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     }
     if (msg == FME_WM_TRAY) {
         UINT ev = (UINT)(lp & 0xFFFF);
+        DWORD mt = (DWORD)GetMessageTime();
+        if (mt == 0u) mt = GetTickCount();
         if (ev == NIN_SELECT || ev == NIN_KEYSELECT || ev == WM_LBUTTONUP || ev == WM_LBUTTONDBLCLK) {
-            push_event(1);
+            // Shell proxies may send both the legacy button-up and v4 select for one click.
+            if (g_last_left_click_ms == 0u || (DWORD)(mt - g_last_left_click_ms) >= 100u) {
+                g_last_left_click_ms = mt;
+                push_event(1);
+            }
         } else if (ev == WM_CONTEXTMENU || ev == WM_RBUTTONUP) {
-            show_tray_menu(hwnd);
+            if (g_last_right_click_ms == 0u || (DWORD)(mt - g_last_right_click_ms) >= 100u) {
+                g_last_right_click_ms = mt;
+                show_tray_menu(hwnd);
+            }
         }
         return 0;
     }
@@ -128,6 +139,8 @@ int32_t fme_plat_tray_init(void) {
     if (!g_hwnd) return 0;
     g_taskbar_created = RegisterWindowMessageW(L"TaskbarCreated");
     g_qhead = g_qtail = 0;
+    g_last_left_click_ms = 0u;
+    g_last_right_click_ms = 0u;
     return 1;
 }
 
