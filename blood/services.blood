@@ -1,0 +1,81 @@
+namespace fme
+
+priv struct Service { key: str, title: str, source: str, target: str }
+
+priv fn service(id: u32) -> Service {
+    match id {
+        0 => Service { key: "x", title: "X", source: "x.com", target: "fixupx.com" }
+        1 => Service { key: "instagram", title: "Instagram", source: "instagram.com", target: "kkinstagram.com" }
+        2 => Service { key: "tiktok", title: "TikTok", source: "tiktok.com", target: "tnktok.com" }
+        3 => Service { key: "threads", title: "Threads", source: "threads.com", target: "fixthreads.net" }
+        4 => Service { key: "reddit", title: "Reddit", source: "reddit.com", target: "vxreddit.com" }
+        5 => Service { key: "bluesky", title: "Bluesky", source: "bsky.app", target: "fxbsky.app" }
+        6 => Service { key: "pixiv", title: "Pixiv", source: "pixiv.net", target: "phixiv.net" }
+        _ => Service { key: "facebook", title: "Facebook", source: "facebook.com", target: "facebed.com" }
+    }
+}
+
+priv fn catalog() -> str {
+    "x\tX\tx.com\tfixupx.com\ninstagram\tInstagram\tinstagram.com\tkkinstagram.com\ntiktok\tTikTok\ttiktok.com\ttnktok.com\nthreads\tThreads\tthreads.com\tfixthreads.net\nreddit\tReddit\treddit.com\tvxreddit.com\nbluesky\tBluesky\tbsky.app\tfxbsky.app\npixiv\tPixiv\tpixiv.net\tphixiv.net\nfacebook\tFacebook\tfacebook.com\tfacebed.com\n"
+}
+
+priv fn service_for(host: str) -> u32 {
+    let dot = before(host, ".")
+    let prefix = host[0..dot]
+    let base = if dot < host.len() { host[dot + 1..host.len()].clone() } else { "" }
+    if host == "x.com" || host == "twitter.com" ||
+        ((base == "x.com" || base == "twitter.com") &&
+         (prefix == "www" || prefix == "mobile" || prefix == "m")) { return 0 }
+    if host == "instagram.com" ||
+        ((base == "instagram.com") &&
+         (prefix == "www" || prefix == "m")) { return 1 }
+    if host == "tiktok.com" ||
+        ((base == "tiktok.com") &&
+         (prefix == "www" || prefix == "m" || prefix == "vm" || prefix == "vt")) { return 2 }
+    if host == "threads.net" || host == "threads.com" ||
+        ((base == "threads.net" || base == "threads.com") &&
+         (prefix == "www" || prefix == "m")) { return 3 }
+    if host == "reddit.com" ||
+        ((base == "reddit.com") &&
+         (prefix == "www" || prefix == "old" || prefix == "new" || prefix == "m" || prefix == "np")) { return 4 }
+    if host == "bsky.app" ||
+        ((base == "bsky.app") &&
+         (prefix == "www")) { return 5 }
+    if host == "pixiv.net" ||
+        ((base == "pixiv.net") &&
+         (prefix == "www" || prefix == "touch")) { return 6 }
+    if host == "facebook.com" ||
+        ((base == "facebook.com") &&
+         (prefix == "www" || prefix == "m" || prefix == "web" || prefix == "mbasic")) { return 7 }
+    8
+}
+
+priv fn destination(id: u32, host: str) -> str {
+    if host == "vm.tiktok.com" { return "vm.tnktok.com" }
+    if host == "vt.tiktok.com" { return "vt.tnktok.com" }
+    service(id).target
+}
+
+priv fn already_fixed(host: str) -> bool {
+    host == "fixupx.com" || host == "fxtwitter.com" || host == "vxtwitter.com" || host == "fixvx.com" ||
+    host == "kkinstagram.com" || host == "ddinstagram.com" || host == "oginstagram.com" ||
+    host == "tnktok.com" || host == "vm.tnktok.com" || host == "vt.tnktok.com" || host == "vxtiktok.com" || host == "tiktxk.com" || host == "kktiktok.com" ||
+    host == "fixthreads.net" || host == "vxthreads.net" ||
+    host == "vxreddit.com" || host == "rxddit.com" || host == "fxreddit.seria.moe" ||
+    host == "fxbsky.app" || host == "bskx.app" ||
+    host == "phixiv.net" ||
+    host == "facebed.com" || host == "facebookez.com" || host == "fxfb.seria.moe"
+}
+
+priv fn tracking(id: u32, key: str) -> bool {
+    if key.starts_with("utm_") || key == "fbclid" || key == "gclid" ||
+        key == "igsh" || key == "igshid" { return true }
+    match id {
+        0 => key == "s" || key == "t" || key == "ref_src" || key == "ref_url"
+        2 => key == "_r" || key == "_t" || key == "is_from_webapp" || key == "sender_device" || key == "web_id"
+        3 => key == "xmt" || key == "slof"
+        4 => key == "share_id" || key == "ref" || key == "ref_source" || key == "correlation_id"
+        7 => key == "mibextid" || key == "rdid" || key == "share_url"
+        _ => false
+    }
+}

@@ -1,0 +1,20 @@
+/// Native desktop integration: tray icon, single instance, shortcuts, installer dialogs
+/// and update file replacement. The C sources are thin OS bindings; behavior lives in Blood.
+Package {
+    name: "platform"
+    version: "0.1.0"
+    caps: []
+    ffi: Ffi {
+        symbols: ["fme_plat_*"]
+        windows: Link {
+            c_sources: ["windows/platform_win.c"]
+            c_flags: ["-std=gnu23", "-DWIN32_LEAN_AND_MEAN", "-DNOMINMAX", "-DUNICODE", "-D_UNICODE", "-D_WIN32_WINNT=0x0A00"]
+            libs: ["user32", "gdi32", "shell32", "ole32", "advapi32"]
+        }
+        linux: Link {
+            c_sources: ["linux/platform_linux.c"]
+            c_flags: ["-std=gnu23", "-I/usr/include/dbus-1.0", "-I/usr/lib/x86_64-linux-gnu/dbus-1.0/include", "-I/usr/lib/dbus-1.0/include"]
+            libs: ["dbus-1"]
+        }
+    }
+}

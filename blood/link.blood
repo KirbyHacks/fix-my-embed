@@ -1,0 +1,152 @@
+namespace fme
+
+priv fn before(s: str, delimiter: str) -> u64 {
+    try { s.find(delimiter)? } catch { std.NotFound { .. } => s.len() }
+}
+
+priv fn lower(s: str) -> str {
+    let bytes = std.bytes.of_str(s)
+    let i: u64 = 0
+    while i < bytes.len() {
+        let b = bytes[i]
+        if b >= 65 && b <= 90 { bytes[i] = b + 32 }
+        i += 1
+    }
+    std.text.from_utf8_lossy(bytes)
+}
+
+priv fn hex(b: u8) -> u8 {
+    if b >= 48 && b <= 57 { return b - 48 }
+    if b >= 65 && b <= 70 { return b - 55 }
+    if b >= 97 && b <= 102 { return b - 87 }
+    255
+}
+
+// Decode only the key. Kept query pairs must preserve their original bytes.
+priv fn key_of(pair: str) -> str {
+    let end = before(pair, "=")
+    let key = ""
+    let i: u64 = 0
+    while i < end {
+        let b = pair.byte(i)
+        if b == 37 && i + 2 < end {
+            let high = hex(pair.byte(i + 1))
+            let low = hex(pair.byte(i + 2))
+            if high < 16 && low < 16 {
+                b = high * 16 + low
+                i += 2
+            }
+        }
+        if b <= 127 { key.push_ascii(std.text.Ascii(b)) } else { return "${key}!" }
+        i += 1
+    }
+    lower(key)
+}
+
+priv fn whitespace(c: u32) -> bool {
+    (c >= 9 && c <= 13) || c == 32 || c == 133 || c == 160 || c == 5760 ||
+        (c >= 8192 && c <= 8202) || c == 8232 || c == 8233 || c == 8239 ||
+        c == 8287 || c == 12288
+}
+
+priv fn unwrap_link(raw: str) -> str {
+    let s = raw.trim()
+    if s.len() < 2 { return s }
+    let a = s.byte(0)
+    let b = s.byte(s.len() - 1)
+    if (a == 60 && b == 62) || (a == b && (a == 34 || a == 39)) {
+        return s[1..s.len() - 1].trim()
+    }
+    s
+}
+
+test "form keys" {
+    assert key_of("u%54m_TEST=bad") == "utm_test"
+    assert unwrap_link(" <x.com> ") == "x.com"
+    assert rewrite(" <x.com> ", 511) == "fixed\nx.com\nfixupx.com\nhttps://fixupx.com"
+    assert rewrite("  X.com/a?s=1&ok=2  ", 511) == "fixed\nx.com\nfixupx.com\nhttps://fixupx.com/a?ok=2"
+}
+priv fn clean_tail(tail: str, service: u32) -> str {
+    let hash = before(tail, "#")
+    let query = before(tail[0..hash], "?")
+    let path = if query == 0 { "/" } else { tail[0..query].clone() }
+    if query < hash {
+        let separator = "?"
+        let pairs = tail[query + 1..hash].clone().split("&")
+        for pair in pairs {
+            if !pair.is_empty() && !tracking(service, key_of(pair)) {
+                path.push(separator)
+                path.push(pair)
+                separator = "&"
+            }
+        }
+    }
+    path.push(tail[hash..tail.len()])
+    path
+}
+
+priv fn rewrite(raw: str, flags: u32) -> str {
+    let link = unwrap_link(raw)
+    let paused = !enabled(flags, 8)
+    let skip = if paused { "paused\n" } else { "text" }
+    let reject = if paused { "paused\nthis link" } else { "unsupported\nthis link" }
+    for c in link.chars() { if whitespace(c) { return skip } }
+
+    let start: u64 = 0
+    let port = "443"
+    let scheme = before(link, "://")
+    if scheme < link.len() {
+        let prefix = lower(link[0..scheme])
+        if prefix == "http" || prefix == "https" {
+            start = scheme + 3
+            if prefix == "http" { port = "80" }
+        } else if !prefix.contains("/") && !prefix.contains("?") && !prefix.contains("#") {
+            return reject
+        }
+    }
+    let end = start
+    while end < link.len() {
+        let b = link.byte(end)
+        if b == 47 || b == 63 || b == 35 { break }
+        end += 1
+    }
+    let authority = link[start..end]
+    if authority.contains("@") { return reject }
+    let size = before(authority, ":")
+    if size < authority.len() {
+        let suffix = authority[size + 1..authority.len()]
+        if suffix != "" && suffix != port {
+            for c in suffix.chars() { if c < 48 || c > 57 { return skip } }
+            return reject
+        }
+    }
+    if size > 0 && authority.byte(size - 1) == 46 { size -= 1 }
+    let host = lower(authority[0..size])
+    if !host.contains(".") || host.starts_with(".") || host.contains("..") { return skip }
+    let bare = if host.starts_with("www.") { host[4..host.len()].clone() } else { host.clone() }
+    let id = service_for(host)
+    let label = if id < 8 && !host.starts_with("vt.") && !host.starts_with("vm.") {
+        let dot = before(host, ".")
+        let rest = host[dot + 1..host.len()]
+        if rest.contains(".") { rest.clone() } else { host.clone() }
+    } else { bare.clone() }
+    let known = id < 8 || already_fixed(bare)
+    if paused { return if known { "paused\n${label}" } else { "paused\nthis link" } }
+    if already_fixed(bare) { return "already\n${bare}" }
+    if id >= 8 { return "unsupported\nthis link" }
+    if !enabled(flags, id) { return "off\n${label}" }
+    let to = destination(id, host)
+    let tail = clean_tail(link[end..link.len()], id)
+    "fixed\n${label}\n${to}\nhttps://${to}${tail}"
+}
+
+test "rewrites only a single URL" {
+    assert rewrite("https://x.com/a?s=1&ok=2", 511) == "fixed\nx.com\nfixupx.com\nhttps://fixupx.com/a?ok=2"
+    assert rewrite("x.com/a x.com/b", 511) == "text"
+}
+
+test "never echoes unsupported clipboard text" {
+    assert rewrite("https://example.com/private?token=secret", 511) == "unsupported\nthis link"
+    assert rewrite("https://example.com/private?token=secret", 255) == "paused\nthis link"
+    assert rewrite("loadstring(readfile(' probe_final_old.lua'))()", 511) == "text"
+}

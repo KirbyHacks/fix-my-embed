@@ -1,55 +1,54 @@
 #!/usr/bin/env bash
-# Builds the Linux artifacts that `rune bundle` does not cover on its own:
-#   - multi-size hicolor icon tree
-#   - Debian package with real Depends/Recommends and a long description
-#   - Arch package (.pkg.tar.zst) plus PKGBUILD and source tarball
-#   - AppImage when appimagetool is reachable
-# and lets `rune bundle` produce the FHS dir and tar.gz.
-#
-# Usage: packaging/linux/make-extra.sh [out-dir]
-# Needs: a completed `cargo build --release`, `rune` on PATH (or RUNE=...),
-# python3 with Pillow, dpkg-deb, bsdtar, zstd; optional APPIMAGETOOL.
+# Packages a built Blood Linux binary into portable, Debian, Arch and AppImage artifacts.
+# Usage: packaging/linux/make-extra.sh [out-dir] [binary]
+# Needs: dpkg-deb, bsdtar, zstd, tar, sha256sum; optional appimagetool.
 set -euo pipefail
 
 root=$(cd "$(dirname "$0")/../.." && pwd)
 cd "$root"
-OUT=${1:-$root/dist-linux}
-RUNE=${RUNE:-rune}
+DEST=${1:-$root/dist/linux}
+BIN=${2:-${BIN:-$DEST/fix-my-embed-linux-x86_64.bin}}
 APPID=dev.rlow.fixmyembed
 NAME=fix-my-embed
-VER=$(awk -F'"' '/^version = / {print $2; exit}' Cargo.toml)
-BIN=target/release/$NAME
+VER=$(sed -n 's/.*CURRENT_VERSION: str = "\([0-9][0-9.]*\)".*/\1/p' blood/updates.blood | head -1)
 APPIMAGETOOL=${APPIMAGETOOL:-}
 
+if [ -z "$VER" ]; then
+  echo "could not read CURRENT_VERSION from blood/updates.blood" >&2
+  exit 1
+fi
 if [ ! -x "$BIN" ]; then
-  echo "missing $BIN: run cargo build --release first" >&2
+  echo "missing $BIN: run packaging/build-linux.sh first" >&2
   exit 1
 fi
 
-mkdir -p "$OUT"
-DEST=$(realpath "$OUT")
+mkdir -p "$DEST"
+DEST=$(realpath "$DEST")
+BIN=$(realpath "$BIN")
 OUT=$(mktemp -d)
 trap 'rm -rf "$OUT"' EXIT
 
-# 1. Rune bundle: FHS directory and tarball (desktop entry, 256 px icon, binary).
-"$RUNE" bundle --bin-path "$BIN" --format linux-dir,tar-gz --out-dir "$OUT/rune"
-
-# 2. Shared FHS tree with every icon size.
+# 1. Shared FHS tree and portable tarball.
 STAGE="$OUT/stage"
-mkdir -p "$STAGE/usr/bin" "$STAGE/usr/share/applications" "$STAGE/usr/share/icons/hicolor"
+mkdir -p "$STAGE/usr/bin" "$STAGE/usr/share/applications" "$STAGE/usr/share/icons/hicolor" "$STAGE/usr/share/doc/$NAME" "$STAGE/usr/share/licenses/$NAME"
 install -m755 "$BIN" "$STAGE/usr/bin/$NAME"
 install -m644 "packaging/linux/$APPID.desktop" "$STAGE/usr/share/applications/"
 for size in 16 24 32 48 64 128 256; do
   install -Dm644 "assets/icons/${size}x${size}/$APPID.png" "$STAGE/usr/share/icons/hicolor/${size}x${size}/apps/$APPID.png"
 done
 install -Dm644 assets/icon.svg "$STAGE/usr/share/icons/hicolor/scalable/apps/$APPID.svg"
+install -Dm644 LICENSE "$STAGE/usr/share/doc/$NAME/copyright"
+install -Dm644 LICENSE "$STAGE/usr/share/licenses/$NAME/LICENSE"
 
-# 3. Debian package.
+FHS="$OUT/$NAME-linux-x86_64"
+cp -r "$STAGE" "$FHS"
+tar --sort=name --mtime='2026-12-22 00:00:00Z' --owner=0 --group=0 --numeric-owner \
+  -czf "$OUT/$NAME-linux-x86_64.tar.gz" -C "$OUT" "$NAME-linux-x86_64"
+
+# 2. Debian package.
 DEB="$OUT/deb"
 mkdir -p "$DEB/DEBIAN"
 cp -r "$STAGE/." "$DEB/"
-install -Dm644 LICENSE "$DEB/usr/share/doc/$NAME/copyright"
-cat docs/Rune-LICENSE >> "$DEB/usr/share/doc/$NAME/copyright"
 INSTALLED_KIB=$(du -sk "$DEB/usr" | cut -f1)
 cat > "$DEB/DEBIAN/control" <<EOF
 Package: $NAME
@@ -58,7 +57,7 @@ Section: utils
 Priority: optional
 Architecture: amd64
 Installed-Size: $INSTALLED_KIB
-Depends: curl, pkexec, libc6 (>= 2.35), libgcc-s1, libfontconfig1, libxcb1, libxkbcommon0, libxkbcommon-x11-0, libvulkan1
+Depends: curl, pkexec, libc6 (>= 2.35), libgcc-s1, libdbus-1-3, libfontconfig1, libfreetype6, libharfbuzz0b, libwayland-client0, libxcb1, libxcb-randr0, libxkbcommon0, libxkbcommon-x11-0, libvulkan1
 Recommends: mesa-vulkan-drivers
 Maintainer: rLow <rLow@users.noreply.github.com>
 Description: tray app that rewrites copied social links into embed-friendly links
@@ -68,12 +67,10 @@ Description: tray app that rewrites copied social links into embed-friendly link
 EOF
 dpkg-deb --root-owner-group --build "$DEB" "$OUT/${NAME}_${VER}_amd64.deb" >/dev/null
 
-# 4. Arch package (pacman-compatible zstd tarball).
+# 3. Arch package (pacman-compatible zstd tarball).
 ARCH="$OUT/arch"
 mkdir -p "$ARCH"
 cp -r "$STAGE/usr" "$ARCH/"
-install -Dm644 LICENSE "$ARCH/usr/share/licenses/$NAME/LICENSE"
-install -Dm644 docs/Rune-LICENSE "$ARCH/usr/share/licenses/$NAME/Rune-LICENSE"
 BUILDDATE=$(date +%s)
 SIZE=$(du -sb "$ARCH/usr" | cut -f1)
 cat > "$ARCH/.PKGINFO" <<EOF
@@ -92,9 +89,13 @@ depend = polkit
 depend = glibc
 depend = gcc-libs
 depend = fontconfig
+depend = freetype2
+depend = harfbuzz
 depend = libxcb
 depend = libxkbcommon
 depend = libxkbcommon-x11
+depend = wayland
+depend = dbus
 depend = vulkan-icd-loader
 optdepend = vulkan-radeon: AMD Vulkan driver
 optdepend = vulkan-intel: Intel Vulkan driver
@@ -104,25 +105,37 @@ EOF
 (cd "$ARCH" && bsdtar -czf .MTREE --format=mtree --options='!all,use-set,type,uid,gid,mode,time,size,md5,sha256,link' .PKGINFO usr)
 (cd "$ARCH" && bsdtar -cf - .PKGINFO .MTREE usr | zstd -T0 -19 -q -f -o "$OUT/${NAME}-${VER}-1-x86_64.pkg.tar.zst")
 
-# 5. Source tarball and PKGBUILD for building from source with makepkg.
+# 4. Source tarball and PKGBUILD.
 SRC="$OUT/source/$NAME-$VER"
 mkdir -p "$SRC"
-cp -r Cargo.toml Cargo.lock rune.toml build.rs README.md LICENSE docs src assets packaging "$SRC/"
+cp -r blood panel platform workspace.blood package.lock README.md LICENSE docs assets packaging "$SRC/"
+install -m755 "$BIN" "$SRC/$NAME-linux-x86_64.bin"
 tar --sort=name --mtime='2026-12-22 00:00:00Z' --owner=0 --group=0 --numeric-owner \
   -czf "$OUT/$NAME-$VER.tar.gz" -C "$OUT/source" "$NAME-$VER"
 SHA=$(sha256sum "$OUT/$NAME-$VER.tar.gz" | cut -d' ' -f1)
-sed "s/SHA256_PLACEHOLDER/$SHA/" packaging/arch/PKGBUILD > "$OUT/PKGBUILD"
+sed -e "s/SHA256_PLACEHOLDER/$SHA/" -e "s/^pkgver=.*/pkgver=$VER/" packaging/arch/PKGBUILD > "$OUT/PKGBUILD"
 
-# 6. AppImage (optional).
-if [ -n "$APPIMAGETOOL" ] || command -v appimagetool >/dev/null 2>&1; then
-  APPIMAGETOOL="${APPIMAGETOOL:-appimagetool}" \
-    "$RUNE" bundle --bin-path "$BIN" --icon assets/icon-256.png --format appimage --out-dir "$OUT/appimage"
-  mv "$OUT/appimage/"*.AppImage "$OUT/"
+# 5. AppImage (optional).
+if command -v "${APPIMAGETOOL:-appimagetool}" >/dev/null 2>&1; then
+  APPIMAGETOOL="${APPIMAGETOOL:-appimagetool}"
+  APPDIR="$OUT/AppDir"
+  mkdir -p "$APPDIR/usr/bin" "$APPDIR/usr/share/applications" "$APPDIR/usr/share/icons/hicolor/scalable/apps" "$APPDIR/usr/share/icons/hicolor/256x256/apps"
+  install -m755 "$BIN" "$APPDIR/usr/bin/$NAME"
+  ln -s "usr/bin/$NAME" "$APPDIR/AppRun"
+  install -m644 "packaging/linux/$APPID.desktop" "$APPDIR/$APPID.desktop"
+  install -m644 assets/icon-256.png "$APPDIR/$APPID.png"
+  install -m644 assets/icon.svg "$APPDIR/$APPID.svg"
+  install -m644 assets/icon-256.png "$APPDIR/usr/share/icons/hicolor/256x256/apps/$APPID.png"
+  install -m644 assets/icon.svg "$APPDIR/usr/share/icons/hicolor/scalable/apps/$APPID.svg"
+  install -m644 "packaging/linux/$APPID.desktop" "$APPDIR/usr/share/applications/"
+  (cd "$OUT" && ARCH=x86_64 "$APPIMAGETOOL" "$APPDIR" "$OUT/$NAME-linux-x86_64.AppImage" >/dev/null)
 fi
 
-rm -rf "$OUT/stage" "$OUT/deb" "$OUT/arch" "$OUT/source"
-install -m755 "$BIN" "$DEST/$NAME-linux-x86_64.bin"
-cp -r "$OUT/rune/$NAME-linux-x86_64" "$OUT/rune/"*.tar.gz "$OUT/"*.deb "$OUT/"*.zst "$OUT/"*.tar.gz "$OUT/PKGBUILD" "$DEST/"
-if [[ -f "$OUT/$NAME-linux-x86_64.AppImage" ]]; then
-  cp "$OUT/"*.AppImage "$DEST/"
+if [ "$BIN" != "$DEST/$NAME-linux-x86_64.bin" ]; then
+  install -m755 "$BIN" "$DEST/$NAME-linux-x86_64.bin"
 fi
+cp "$OUT/$NAME-linux-x86_64.tar.gz" "$OUT/"*.deb "$OUT/"*.zst "$OUT/$NAME-$VER.tar.gz" "$OUT/PKGBUILD" "$DEST/"
+if [ -f "$OUT/$NAME-linux-x86_64.AppImage" ]; then
+  cp "$OUT/$NAME-linux-x86_64.AppImage" "$DEST/"
+fi
+echo "packaged $NAME $VER into $DEST"
