@@ -194,17 +194,36 @@ fn upload_all(mut sh: ui.Window) -> Images needs { ui.WindowHost } {
         imgs.check[k] = sh.upload_image(px.view_of(), 26u64, 26u64)
         k += 1u64
     }
+    move imgs
+}
+
+fn ensure_svc(mut sh: ui.Window, mut s: State, i: u64, j: u64) needs { ui.WindowHost } {
+    let slot = i * 6u64 + j
+    if !s.imgs.svc[slot].is_none() { return }
+    let px = tinted(MASKS[i], 36u64, SV_COLORS[j])
+    s.imgs.svc[slot] = sh.upload_image(px.view_of(), 36u64, 36u64)
+}
+
+fn ensure_icons(mut sh: ui.Window, mut s: State, hover: i64) needs { ui.WindowHost } {
     let i: u64 = 0
     while i < 8u64 {
-        let j: u64 = 0
-        while j < 6u64 {
-            let px = tinted(MASKS[i], 36u64, SV_COLORS[j])
-            imgs.svc[i * 6u64 + j] = sh.upload_image(px.view_of(), 36u64, 36u64)
-            j += 1u64
+        let on = s.services[i]
+        ensure_svc(mut sh, mut s, i, if on { SV_ON } else { SV_OFF })
+        if hover == i.to_i64() {
+            if on {
+                ensure_svc(mut sh, mut s, i, SV_ON_HOT)
+                ensure_svc(mut sh, mut s, i, SV_HINT)
+            } else {
+                ensure_svc(mut sh, mut s, i, SV_OFF_HOT)
+                ensure_svc(mut sh, mut s, i, SV_MUTED)
+            }
         }
         i += 1u64
     }
-    move imgs
+    if hover < 0 && s.ev.has && s.ev.glyph < 8u8 {
+        let ci = if s.ev.tone == TONE_FIX { SV_ON_HOT } else if s.ev.tone == TONE_HINT { SV_HINT } else { SV_MUTED }
+        ensure_svc(mut sh, mut s, s.ev.glyph.to_u64(), ci)
+    }
 }
 
 // --- settings ---------------------------------------------------------------------------------
@@ -406,11 +425,11 @@ fn ev_hint(s: State, idx: u64) -> Ev {
         meta: if on { "allowed" } else { "off" }
         npart: 3
         r0: ROLE_HOST
-        t0: FROM[idx].clone()
+        t0: FROM[idx]
         r1: ROLE_ARROW
         t1: " → "
         r2: ROLE_TO
-        t2: TO[idx].clone()
+        t2: TO[idx]
     }
 }
 
@@ -722,9 +741,8 @@ fn draw_event(s: State, hover: i64, mut v: ui.View<Msg>) {
     }
 }
 
-fn draw(s: State, mut v: ui.View<Msg>) {
+fn draw(s: State, hover: i64, mut v: ui.View<Msg>) {
     v.key(ui.KeyIn.Escape, ui.Mods {}, Msg.Close)
-    let hover = hovered_service(mut v)
     let root_style = v.style(ui.Style {
         pad: ui.Insets { left: 26.0, top: 26.0, right: 26.0, bottom: 28.0 },
         opacity: s.opacity,
@@ -1150,7 +1168,8 @@ fn sync_focus(mut r: ui.app.Runner<ui.app.Main, Msg>, mut s: State, now: u64) ne
 
 fn poll_clipboard(mut r: ui.app.Runner<ui.app.Main, Msg>, mut s: State) needs { ui.WindowHost, std.sys.Clock, platform.Platform } {
     let now = std.sys.Clock.now()
-    if s.last_poll_ns != 0u64 && now >= s.last_poll_ns && now - s.last_poll_ns < 100000000u64 { return }
+    let poll_ns: u64 = if s.auto || s.visible { 100000000u64 } else { 500000000u64 }
+    if s.last_poll_ns != 0u64 && now >= s.last_poll_ns && now - s.last_poll_ns < poll_ns { return }
     s.last_poll_ns = now
     let raw = ""
     let got = false
@@ -1240,7 +1259,8 @@ fn run_app(force_show: bool) -> u8 needs { ui.WindowHost, platform.Platform, std
                 visible: s.visible
             }
         })
-        r.sh.every("clipboard-poll", std.time.millis(100i64), Msg.Poll)
+        let poll_ms: i64 = if s.auto || s.visible { 100 } else { 500 }
+        r.sh.every("clipboard-poll", std.time.millis(poll_ms), Msg.Poll)
         if s.fade_start != 0u64 || s.pulse_start_ns != 0u64 {
             r.sh.every("frame-tick", std.time.millis(16i64), Msg.Frame)
         }
@@ -1282,7 +1302,9 @@ fn run_app(force_show: bool) -> u8 needs { ui.WindowHost, platform.Platform, std
                     let leased = r.take_slot(slot)
                     if move leased is .Some(lw) {
                         defer r.restore_slot(slot, move lw)
-                        draw(s, mut lw.session.scene.draft)
+                        let hover = hovered_service(mut lw.session.scene.draft)
+                        ensure_icons(mut lw.sh, mut s, hover)
+                        draw(s, hover, mut lw.session.scene.draft)
                     }
                     pump = r.after_draw()
                 }

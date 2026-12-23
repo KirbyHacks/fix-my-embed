@@ -16,14 +16,7 @@ priv fn service(id: u32) -> Service {
 }
 
 priv fn catalog() -> str {
-    let list = ""
-    let i: u32 = 0
-    while i < 8 {
-        let s = service(i)
-        list.push("${s.key}\t${s.title}\t${s.source}\t${s.target}\n")
-        i += 1
-    }
-    list
+    "x\tX\tx.com\tfixupx.com\ninstagram\tInstagram\tinstagram.com\tkkinstagram.com\ntiktok\tTikTok\ttiktok.com\ttnktok.com\nthreads\tThreads\tthreads.com\tfixthreads.net\nreddit\tReddit\treddit.com\tvxreddit.com\nbluesky\tBluesky\tbsky.app\tfxbsky.app\npixiv\tPixiv\tpixiv.net\tphixiv.net\nfacebook\tFacebook\tfacebook.com\tfacebed.com\n"
 }
 
 priv fn service_for(host: str) -> u32 {

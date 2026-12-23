@@ -27,6 +27,7 @@ priv fn read_settings(input: [u8]) -> u32 {
 
 priv fn write_settings(bits: u32) -> str {
     let text = "{\n  \"auto\": ${enabled(bits, 8)},\n  \"services\": {\n"
+    std.text.reserve(mut text, 256u64)
     let i: u32 = 0
     while i < 8 {
         if i > 0 { text.push(",\n") }

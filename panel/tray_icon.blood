@@ -44,7 +44,7 @@ fn render_pixels_dimmed(glyph_scale: f32, ring_scale: f32, ring_alpha: f32, dim:
     let half = size.to_f32() * 0.5
     let unit = MARK_SPAN / VIEW_SPAN
     let gs = std.f32.max(glyph_scale, 0.1)
-    let px: Vec<u8> = []
+    let px: Vec<u8> = Vec.with_capacity<u8>(TRAY_PIXELS * 4u64)
     let i: u64 = 0u64
     while i < TRAY_PIXELS * 4u64 {
         px.push(0u8)

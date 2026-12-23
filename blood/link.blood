@@ -63,6 +63,8 @@ priv fn unwrap_link(raw: str) -> str {
 test "form keys" {
     assert key_of("u%54m_TEST=bad") == "utm_test"
     assert unwrap_link(" <x.com> ") == "x.com"
+    assert rewrite(" <x.com> ", 511) == "fixed\nx.com\nfixupx.com\nhttps://fixupx.com"
+    assert rewrite("  X.com/a?s=1&ok=2  ", 511) == "fixed\nx.com\nfixupx.com\nhttps://fixupx.com/a?ok=2"
 }
 priv fn clean_tail(tail: str, service: u32) -> str {
     let hash = before(tail, "#")

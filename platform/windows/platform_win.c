@@ -152,7 +152,7 @@ int32_t fme_plat_tray_init(void) {
 }
 
 int32_t fme_plat_tray_set_icon(const uint8_t *rgba, size_t rgba_len, uint32_t w, uint32_t h) {
-    if (!g_hwnd || !rgba || w == 0 || h == 0) return 0;
+    if (!g_hwnd || !rgba || w == 0 || h == 0 || w > 256u || h > 256u) return 0;
     if ((size_t)w > SIZE_MAX / (size_t)h / 4u) return 0;
     if (rgba_len < (size_t)w * (size_t)h * 4) return 0;
 
@@ -185,13 +185,9 @@ int32_t fme_plat_tray_set_icon(const uint8_t *rgba, size_t rgba_len, uint32_t w,
     }
     size_t mask_stride = (((size_t)w + 15u) / 16u) * 2u;
     size_t mask_len = mask_stride * (size_t)h;
-    uint8_t *mask_bits = (uint8_t *)calloc(1, mask_len ? mask_len : 1);
-    if (!mask_bits) {
-        DeleteObject(color);
-        return 0;
-    }
+    uint8_t mask_bits[8192];
+    memset(mask_bits, 0, mask_len);
     HBITMAP mask = CreateBitmap((int)w, (int)h, 1, 1, mask_bits);
-    free(mask_bits);
     if (!mask) {
         DeleteObject(color);
         return 0;
@@ -280,6 +276,10 @@ void fme_plat_tray_destroy(void) {
     if (g_icon) {
         DestroyIcon(g_icon);
         g_icon = NULL;
+    }
+    if (g_class) {
+        UnregisterClassW(FME_TRAY_CLASS, GetModuleHandleW(NULL));
+        g_class = 0;
     }
     memset(&g_nid, 0, sizeof(g_nid));
     g_icon_ok = 0;

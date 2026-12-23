@@ -2,6 +2,7 @@
 #include <dbus/dbus.h>
 #include <errno.h>
 #include <fcntl.h>
+#include <poll.h>
 #include <signal.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -31,6 +32,16 @@ static int g_watcher_ready;
 static char g_watcher_owner[64];
 static uint64_t g_last_watch_check_ms;
 static char g_tooltip[128] = "fix my embed";
+static int g_icon_dirty;
+static uint64_t g_last_icon_flush_ms;
+static char g_sock_path[600];
+static int g_bus_filter;
+static int g_match_ok;
+
+#define WATCHER_MATCH "type='signal',sender='org.freedesktop.DBus',interface='org.freedesktop.DBus',member='NameOwnerChanged',arg0='org.kde.StatusNotifierWatcher'"
+#define WATCHER_POLL_MS 10000u
+#define ICON_FLUSH_MS 100u
+#define MAX_ACCEPTS_PER_POLL 8
 
 static uint64_t now_ms(void) {
     struct timespec ts;
@@ -250,6 +261,15 @@ static void send_icon_changed(void) {
     send_sni_signal("NewIcon");
 }
 
+static void flush_icon(int force) {
+    if (!g_conn || !g_icon_dirty) return;
+    uint64_t now = now_ms();
+    if (!force && g_last_icon_flush_ms && now < g_last_icon_flush_ms + ICON_FLUSH_MS) return;
+    g_icon_dirty = 0;
+    g_last_icon_flush_ms = now ? now : 1;
+    send_icon_changed();
+}
+
 static void handle_properties(DBusMessage *msg) {
     const char *iface = NULL, *prop = NULL;
     if (!dbus_message_get_args(msg, NULL, DBUS_TYPE_STRING, &iface, DBUS_TYPE_STRING, &prop, DBUS_TYPE_INVALID)) return;
@@ -432,6 +452,23 @@ static void handle_menu_method(DBusMessage *msg) {
     send_reply(g_conn, reply);
 }
 
+static DBusHandlerResult bus_filter(DBusConnection *conn, DBusMessage *msg, void *ud) {
+    (void)conn;
+    (void)ud;
+    if (dbus_message_is_signal(msg, "org.freedesktop.DBus", "NameOwnerChanged")) {
+        const char *name = NULL, *old_owner = NULL, *new_owner = NULL;
+        if (dbus_message_get_args(msg, NULL, DBUS_TYPE_STRING, &name, DBUS_TYPE_STRING, &old_owner,
+                                  DBUS_TYPE_STRING, &new_owner, DBUS_TYPE_INVALID) &&
+            name && strcmp(name, "org.kde.StatusNotifierWatcher") == 0) {
+            g_watcher_ready = 0;
+            g_watcher_owner[0] = 0;
+            g_last_watch_check_ms = 0;
+            return DBUS_HANDLER_RESULT_HANDLED;
+        }
+    }
+    return DBUS_HANDLER_RESULT_NOT_YET_HANDLED;
+}
+
 static DBusHandlerResult msg_filter(DBusConnection *conn, DBusMessage *msg, void *ud) {
     (void)ud;
     if (dbus_message_is_method_call(msg, "org.freedesktop.DBus.Properties", "Get")) {
@@ -520,7 +557,8 @@ static int watcher_owner(char *out, size_t cap) {
 static void refresh_watcher(int force, int notify) {
     if (!g_conn) return;
     uint64_t now = now_ms();
-    if (!force && now < g_last_watch_check_ms + 1000u) return;
+    uint64_t interval = (g_bus_filter && g_match_ok) ? WATCHER_POLL_MS : 1000u;
+    if (!force && now < g_last_watch_check_ms + interval) return;
     g_last_watch_check_ms = now;
     char owner[64];
     if (!watcher_owner(owner, sizeof(owner))) {
@@ -562,9 +600,15 @@ int32_t fme_plat_tray_init(void) {
     static DBusObjectPathVTable vt = { .message_function = msg_filter };
     dbus_connection_register_object_path(g_conn, "/StatusNotifierItem", &vt, NULL);
     dbus_connection_register_object_path(g_conn, "/MenuBar", &vt, NULL);
+    g_match_ok = 0;
+    dbus_bus_add_match(g_conn, WATCHER_MATCH, &err);
+    if (dbus_error_is_set(&err)) dbus_error_free(&err); else g_match_ok = 1;
+    g_bus_filter = dbus_connection_add_filter(g_conn, bus_filter, NULL, NULL) ? 1 : 0;
     g_watcher_ready = 0;
     g_watcher_owner[0] = 0;
     g_last_watch_check_ms = 0;
+    g_icon_dirty = 0;
+    g_last_icon_flush_ms = 0;
     refresh_watcher(1, 0);
     return g_watcher_ready;
 }
@@ -582,8 +626,10 @@ int32_t fme_plat_tray_set_icon(const uint8_t *rgba, size_t len, uint32_t w, uint
         g_icon[i * 4 + 2] = g;
         g_icon[i * 4 + 3] = b;
     }
+    int first = !g_has_icon;
     g_has_icon = 1;
-    send_icon_changed();
+    g_icon_dirty = 1;
+    flush_icon(first);
     return 1;
 }
 
@@ -599,11 +645,16 @@ int32_t fme_plat_tray_set_tooltip(const uint8_t *text, size_t n) {
 
 static void poll_listener(void) {
     if (g_listen_fd < 0) return;
-    for (;;) {
-        int fd = accept(g_listen_fd, NULL, NULL);
-        if (fd < 0) break;
+    for (int accepted = 0; accepted < MAX_ACCEPTS_PER_POLL; accepted++) {
+        int fd = accept4(g_listen_fd, NULL, NULL, SOCK_NONBLOCK | SOCK_CLOEXEC);
+        if (fd < 0) {
+            if (errno == EINTR) continue;
+            break;
+        }
+        struct pollfd pfd = { .fd = fd, .events = POLLIN, .revents = 0 };
         char buf[32];
-        ssize_t n = read(fd, buf, sizeof(buf));
+        ssize_t n = -1;
+        if (poll(&pfd, 1, 100) > 0) n = recv(fd, buf, sizeof(buf), MSG_DONTWAIT);
         close(fd);
         if (n > 0) push_event(2);
     }
@@ -613,6 +664,7 @@ int32_t fme_plat_tray_poll(void) {
     if (g_conn) {
         dbus_connection_read_write_dispatch(g_conn, 0);
         refresh_watcher(0, 1);
+        flush_icon(0);
     }
     poll_listener();
     return pop_event();
@@ -620,13 +672,35 @@ int32_t fme_plat_tray_poll(void) {
 
 void fme_plat_tray_destroy(void) {
     if (g_conn) {
+        DBusError err;
+        dbus_error_init(&err);
+        dbus_bus_remove_match(g_conn, WATCHER_MATCH, &err);
+        if (dbus_error_is_set(&err)) dbus_error_free(&err);
+        if (g_bus_filter) dbus_connection_remove_filter(g_conn, bus_filter, NULL);
+        g_bus_filter = 0;
+        g_match_ok = 0;
         dbus_connection_unregister_object_path(g_conn, "/StatusNotifierItem");
         dbus_connection_unregister_object_path(g_conn, "/MenuBar");
         dbus_connection_unref(g_conn);
         g_conn = NULL;
     }
+    if (g_listen_fd >= 0) {
+        close(g_listen_fd);
+        g_listen_fd = -1;
+    }
+    if (g_sock_path[0]) {
+        unlink(g_sock_path);
+        g_sock_path[0] = 0;
+    }
+    if (g_lock_fd >= 0) {
+        close(g_lock_fd);
+        g_lock_fd = -1;
+    }
     g_watcher_ready = 0;
     g_watcher_owner[0] = 0;
+    g_last_watch_check_ms = 0;
+    g_icon_dirty = 0;
+    g_last_icon_flush_ms = 0;
 }
 
 static const char *runtime_dir(void) {
@@ -673,8 +747,15 @@ int32_t fme_plat_single_instance(void) {
         memset(&sa, 0, sizeof(sa));
         sa.sun_family = AF_UNIX;
         snprintf(sa.sun_path, sizeof(sa.sun_path), "%s", sock_path);
-        if (bind(s, (struct sockaddr *)&sa, sizeof(sa)) == 0 && listen(s, 8) == 0) {
-            g_listen_fd = s;
+        if (bind(s, (struct sockaddr *)&sa, sizeof(sa)) == 0) {
+            snprintf(g_sock_path, sizeof(g_sock_path), "%s", sock_path);
+            if (listen(s, 8) == 0) {
+                g_listen_fd = s;
+            } else {
+                close(s);
+                unlink(g_sock_path);
+                g_sock_path[0] = 0;
+            }
         } else {
             close(s);
         }
@@ -762,18 +843,24 @@ int32_t fme_plat_replace_file(const uint8_t *new_path, size_t nn, const uint8_t 
     char *np = dup_utf8(new_path, nn);
     char *tp = dup_utf8(target, tn);
     if (!np || !tp) { free(np); free(tp); return 0; }
-    char old[1024];
-    snprintf(old, sizeof(old), "%s.old", tp);
+    size_t tlen = strlen(tp);
+    if (tlen > SIZE_MAX - 5) { free(np); free(tp); return 0; }
+    char *old = (char *)malloc(tlen + 5);
+    if (!old) { free(np); free(tp); return 0; }
+    memcpy(old, tp, tlen);
+    memcpy(old + tlen, ".old", 5);
     unlink(old);
     int had = (access(tp, F_OK) == 0);
-    if (had && rename(tp, old) != 0) { free(np); free(tp); return 0; }
+    if (had && rename(tp, old) != 0) { free(old); free(np); free(tp); return 0; }
     if (rename(np, tp) != 0) {
         if (had) rename(old, tp);
+        free(old);
         free(np); free(tp);
         return 0;
     }
     chmod(tp, 0755);
     if (had) unlink(old);
+    free(old);
     free(np); free(tp);
     return 1;
 }

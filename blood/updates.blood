@@ -416,9 +416,17 @@ pub fn spawn_apply(offer_path: str, parent_pid: u32, result_path: str) -> bool n
 }
 
 pub fn sha256_hex(path: str) -> str needs { std.sys.Fs } {
-    let data = read_file(path)
-    let digest = std.crypto.sha256(data.view_of())
-    std.enc.hex_str(digest)
+    let fd: std.os.Fd = try { std.sys.Fs.open(path, std.sys.OpenHow.Read)? } catch { _ => return std.enc.hex_str(std.crypto.sha256("")) }
+    defer std.sys.Fs.close_quiet(move fd)
+    let buf: std.bytes.Bytes = std.bytes.Bytes.with_capacity(65536u64)
+    let h: std.crypto.Sha256 = std.crypto.Sha256.new()
+    loop {
+        buf.clear()
+        let got: u64 = try { std.sys.Fs.read_some(fd, mut buf)? } catch { _ => return std.enc.hex_str(std.crypto.sha256("")) }
+        if got == 0 { break }
+        h.update(buf.view_of())
+    }
+    std.enc.hex_str(h.finish())
 }
 
 pub fn launch_updated(program: str, kind: TargetKind) -> bool needs { std.sys.Process, std.sys.Env } {

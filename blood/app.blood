@@ -7,10 +7,39 @@ priv fn tray(open: bool, since_blur: f64) -> str {
     "open"
 }
 
+priv fn ascii_ws(b: u8) -> bool {
+    b == 32 || (b >= 9 && b <= 13)
+}
+
+// Matches unwrap_link's ASCII trim and wrapper stripping, then checks for inner ASCII whitespace.
+priv fn has_ascii_ws(input: [u8]) -> bool {
+    let start: u64 = 0
+    let end: u64 = input.len()
+    while start < end && ascii_ws(input[start]) { start += 1 }
+    while end > start && ascii_ws(input[end - 1]) { end -= 1 }
+    if end - start >= 2 {
+        let a = input[start]
+        let b = input[end - 1]
+        if (a == 60 && b == 62) || (a == b && (a == 34 || a == 39)) {
+            start += 1
+            end -= 1
+            while start < end && ascii_ws(input[start]) { start += 1 }
+            while end > start && ascii_ws(input[end - 1]) { end -= 1 }
+        }
+    }
+    let i = start
+    while i < end {
+        if ascii_ws(input[i]) { return true }
+        i += 1
+    }
+    false
+}
+
 priv fn clipboard(input: [u8], flags: u32, since_write: f64, since_read: f64) -> str {
     if input.len() == 0 { return "clear" }
     if since_write < 3.0 { return "echo" }
     if since_read < 1.0 { return "duplicate" }
+    if has_ascii_ws(input) { return if enabled(flags, 8) { "text" } else { "paused\n" } }
     rewrite(std.text.from_utf8_lossy(input), flags)
 }
 
@@ -69,4 +98,10 @@ test "ignore a focus race and repeated clipboard notifications" {
     assert clipboard("x.com", 511, 2.99, 0.2) == "echo"
     assert clipboard("x.com", 511, 3.1, 0.2) == "duplicate"
     assert clipboard("", 511, 0.1, 0.1) == "clear"
+    assert clipboard("hello world", 511, 3.1, 2.0) == "text"
+    assert clipboard("hello world", 255, 3.1, 2.0) == "paused\n"
+    assert clipboard("   ", 511, 3.1, 2.0) == "text"
+    assert clipboard("   ", 255, 3.1, 2.0) == "paused\n"
+    assert clipboard(" <x.com> ", 511, 3.1, 2.0) == "fixed\nx.com\nfixupx.com\nhttps://fixupx.com"
+    assert clipboard("hello world", 511, 3.1, 0.2) == "duplicate"
 }
