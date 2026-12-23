@@ -128,9 +128,10 @@ priv fn rewrite(raw: str, flags: u32) -> str {
         let rest = host[dot + 1..host.len()]
         if rest.contains(".") { rest.clone() } else { host.clone() }
     } else { bare.clone() }
-    if paused { return "paused\n${label}" }
+    let known = id < 8 || already_fixed(bare)
+    if paused { return if known { "paused\n${label}" } else { "paused\nthis link" } }
     if already_fixed(bare) { return "already\n${bare}" }
-    if id >= 8 { return "unsupported\n${bare}" }
+    if id >= 8 { return "unsupported\nthis link" }
     if !enabled(flags, id) { return "off\n${label}" }
     let to = destination(id, host)
     let tail = clean_tail(link[end..link.len()], id)
@@ -140,4 +141,10 @@ priv fn rewrite(raw: str, flags: u32) -> str {
 test "rewrites only a single URL" {
     assert rewrite("https://x.com/a?s=1&ok=2", 511) == "fixed\nx.com\nfixupx.com\nhttps://fixupx.com/a?ok=2"
     assert rewrite("x.com/a x.com/b", 511) == "text"
+}
+
+test "never echoes unsupported clipboard text" {
+    assert rewrite("https://example.com/private?token=secret", 511) == "unsupported\nthis link"
+    assert rewrite("https://example.com/private?token=secret", 255) == "paused\nthis link"
+    assert rewrite("loadstring(readfile(' probe_final_old.lua'))()", 511) == "text"
 }
