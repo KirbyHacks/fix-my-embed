@@ -1,0 +1,72 @@
+/// Blood-facing surface of the native desktop bindings.
+namespace platform
+
+pub shareable extern service Platform {
+    fn tray_init() -> i32 = "fme_plat_tray_init"
+    fn tray_set_icon(rgba: [u8], w: u32, h: u32) -> i32 = "fme_plat_tray_set_icon"
+    fn tray_set_tooltip(text: [u8]) -> i32 = "fme_plat_tray_set_tooltip"
+    fn tray_poll() -> i32 = "fme_plat_tray_poll"
+    fn tray_destroy() = "fme_plat_tray_destroy"
+    fn single_instance() -> i32 = "fme_plat_single_instance"
+    fn message(title: [u8], text: [u8], kind: i32) -> i32 = "fme_plat_message"
+    fn create_shortcut(lnk: [u8], target: [u8], args: [u8], cwd: [u8], desc: [u8]) -> i32 = "fme_plat_create_shortcut"
+    fn replace_file(new_path: [u8], target: [u8]) -> i32 = "fme_plat_replace_file"
+    fn chmod_exec(path: [u8]) -> i32 = "fme_plat_chmod_exec"
+    fn wait_pid(pid: u32, timeout_ms: u32) -> i32 = "fme_plat_wait_pid"
+    fn delete_later(path: [u8]) = "fme_plat_delete_later"
+    fn reduced_motion() -> i32 = "fme_plat_reduced_motion"
+    fn activate_window() -> i32 = "fme_plat_activate_window"
+    fn overlay_extract(target: [u8]) -> i32 = "fme_plat_overlay_extract"
+    fn has_overlay() -> i32 = "fme_plat_has_overlay"
+    fn request_quit() -> i32 = "fme_plat_request_quit"
+}
+
+pub const EVENT_NONE: i32 = 0
+pub const EVENT_TOGGLE: i32 = 1
+pub const EVENT_SHOW: i32 = 2
+pub const EVENT_QUIT: i32 = 3
+
+pub fn tray_init() -> bool needs { Platform } { Platform.tray_init() != 0 }
+pub fn tray_set_icon(mut px: Vec<u8>, w: u32, h: u32) -> bool needs { Platform } { Platform.tray_set_icon(px.view_of(), w, h) != 0 }
+pub fn tray_set_tooltip(text: str) -> bool needs { Platform } {
+    let bytes = std.bytes.of_str(text)
+    Platform.tray_set_tooltip(bytes.view_of()) != 0
+}
+pub fn tray_poll() -> i32 needs { Platform } { Platform.tray_poll() }
+pub fn tray_destroy() needs { Platform } { Platform.tray_destroy() }
+pub fn single_instance() -> bool needs { Platform } { Platform.single_instance() != 0 }
+pub fn message(title: str, text: str, kind: i32) -> i32 needs { Platform } {
+    let t = std.bytes.of_str(title)
+    let x = std.bytes.of_str(text)
+    Platform.message(t.view_of(), x.view_of(), kind)
+}
+pub fn create_shortcut(lnk: str, target: str, args: str, cwd: str, desc: str) -> bool needs { Platform } {
+    let a = std.bytes.of_str(lnk)
+    let b = std.bytes.of_str(target)
+    let c = std.bytes.of_str(args)
+    let d = std.bytes.of_str(cwd)
+    let e = std.bytes.of_str(desc)
+    Platform.create_shortcut(a.view_of(), b.view_of(), c.view_of(), d.view_of(), e.view_of()) != 0
+}
+pub fn replace_file(new_path: str, target: str) -> bool needs { Platform } {
+    let a = std.bytes.of_str(new_path)
+    let b = std.bytes.of_str(target)
+    Platform.replace_file(a.view_of(), b.view_of()) != 0
+}
+pub fn chmod_exec(path: str) -> bool needs { Platform } {
+    let a = std.bytes.of_str(path)
+    Platform.chmod_exec(a.view_of()) != 0
+}
+pub fn wait_pid(pid: u32, timeout_ms: u32) -> bool needs { Platform } { Platform.wait_pid(pid, timeout_ms) != 0 }
+pub fn delete_later(path: str) needs { Platform } {
+    let a = std.bytes.of_str(path)
+    Platform.delete_later(a.view_of())
+}
+pub fn reduced_motion() -> bool needs { Platform } { Platform.reduced_motion() != 0 }
+pub fn activate_window() -> bool needs { Platform } { Platform.activate_window() != 0 }
+pub fn has_overlay() -> bool needs { Platform } { Platform.has_overlay() != 0 }
+pub fn request_quit() -> bool needs { Platform } { Platform.request_quit() != 0 }
+pub fn overlay_extract(target: str) -> i32 needs { Platform } {
+    let a = std.bytes.of_str(target)
+    Platform.overlay_extract(a.view_of())
+}

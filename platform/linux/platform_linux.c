@@ -1,0 +1,677 @@
+#define _GNU_SOURCE
+#include <dbus/dbus.h>
+#include <errno.h>
+#include <fcntl.h>
+#include <signal.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/file.h>
+#include <sys/socket.h>
+#include <sys/stat.h>
+#include <sys/types.h>
+#include <sys/un.h>
+#include <sys/wait.h>
+#include <time.h>
+#include <unistd.h>
+
+#define QCAP 32
+static int g_queue[QCAP];
+static int g_qhead, g_qtail;
+static DBusConnection *g_conn;
+static dbus_uint32_t g_rev = 1;
+static uint8_t g_icon[40 * 40 * 4];
+static uint32_t g_icon_w = 40, g_icon_h = 40;
+static int g_has_icon;
+static int g_listen_fd = -1;
+static int g_lock_fd = -1;
+static char g_name[128];
+
+static void push_event(int ev) {
+    int next = (g_qtail + 1) % QCAP;
+    if (next == g_qhead) return;
+    g_queue[g_qtail] = ev;
+    g_qtail = next;
+}
+
+static int pop_event(void) {
+    if (g_qhead == g_qtail) return 0;
+    int ev = g_queue[g_qhead];
+    g_qhead = (g_qhead + 1) % QCAP;
+    return ev;
+}
+
+static char *dup_utf8(const uint8_t *s, size_t n) {
+    char *out = (char *)malloc(n + 1);
+    if (!out) return NULL;
+    if (n) memcpy(out, s, n);
+    out[n] = 0;
+    return out;
+}
+
+static void append_layout(DBusMessageIter *it, int32_t id, const char *label, int with_children);
+
+static void append_item_variant(DBusMessageIter *arr, int32_t id, const char *label) {
+    DBusMessageIter var;
+    dbus_message_iter_open_container(arr, DBUS_TYPE_VARIANT, "(ia{sv}av)", &var);
+    append_layout(&var, id, label, 0);
+    dbus_message_iter_close_container(arr, &var);
+}
+
+static void append_layout(DBusMessageIter *it, int32_t id, const char *label, int with_children) {
+    dbus_message_iter_append_basic(it, DBUS_TYPE_INT32, &id);
+    DBusMessageIter dict;
+    dbus_message_iter_open_container(it, DBUS_TYPE_ARRAY, "{sv}", &dict);
+    if (label) {
+        DBusMessageIter entry, var;
+        const char *key = "label";
+        dbus_message_iter_open_container(&dict, DBUS_TYPE_DICT_ENTRY, NULL, &entry);
+        dbus_message_iter_append_basic(&entry, DBUS_TYPE_STRING, &key);
+        dbus_message_iter_open_container(&entry, DBUS_TYPE_VARIANT, "s", &var);
+        dbus_message_iter_append_basic(&var, DBUS_TYPE_STRING, &label);
+        dbus_message_iter_close_container(&entry, &var);
+        dbus_message_iter_close_container(&dict, &entry);
+        const char *en = "enabled";
+        dbus_bool_t yes = TRUE;
+        dbus_message_iter_open_container(&dict, DBUS_TYPE_DICT_ENTRY, NULL, &entry);
+        dbus_message_iter_append_basic(&entry, DBUS_TYPE_STRING, &en);
+        dbus_message_iter_open_container(&entry, DBUS_TYPE_VARIANT, "b", &var);
+        dbus_message_iter_append_basic(&var, DBUS_TYPE_BOOLEAN, &yes);
+        dbus_message_iter_close_container(&entry, &var);
+        dbus_message_iter_close_container(&dict, &entry);
+        const char *vis = "visible";
+        dbus_message_iter_open_container(&dict, DBUS_TYPE_DICT_ENTRY, NULL, &entry);
+        dbus_message_iter_append_basic(&entry, DBUS_TYPE_STRING, &vis);
+        dbus_message_iter_open_container(&entry, DBUS_TYPE_VARIANT, "b", &var);
+        dbus_message_iter_append_basic(&var, DBUS_TYPE_BOOLEAN, &yes);
+        dbus_message_iter_close_container(&entry, &var);
+        dbus_message_iter_close_container(&dict, &entry);
+    }
+    dbus_message_iter_close_container(it, &dict);
+    DBusMessageIter children;
+    dbus_message_iter_open_container(it, DBUS_TYPE_ARRAY, "v", &children);
+    if (with_children) {
+        append_item_variant(&children, 1, "Open fix my embed");
+        append_item_variant(&children, 2, "Quit");
+    }
+    dbus_message_iter_close_container(it, &children);
+}
+
+static void append_pixmaps(DBusMessageIter *it) {
+    DBusMessageIter arr;
+    dbus_message_iter_open_container(it, DBUS_TYPE_ARRAY, "(iiay)", &arr);
+    if (g_has_icon) {
+        DBusMessageIter st, bytes;
+        int32_t w = (int32_t)g_icon_w, h = (int32_t)g_icon_h;
+        dbus_message_iter_open_container(&arr, DBUS_TYPE_STRUCT, NULL, &st);
+        dbus_message_iter_append_basic(&st, DBUS_TYPE_INT32, &w);
+        dbus_message_iter_append_basic(&st, DBUS_TYPE_INT32, &h);
+        dbus_message_iter_open_container(&st, DBUS_TYPE_ARRAY, "y", &bytes);
+        int len = (int)(g_icon_w * g_icon_h * 4u);
+        dbus_message_iter_append_fixed_array(&bytes, DBUS_TYPE_BYTE, &g_icon, len);
+        dbus_message_iter_close_container(&st, &bytes);
+        dbus_message_iter_close_container(&arr, &st);
+    }
+    dbus_message_iter_close_container(it, &arr);
+}
+
+static void append_sni_prop(DBusMessageIter *dict, const char *key, int kind) {
+    DBusMessageIter entry, var;
+    dbus_message_iter_open_container(dict, DBUS_TYPE_DICT_ENTRY, NULL, &entry);
+    dbus_message_iter_append_basic(&entry, DBUS_TYPE_STRING, &key);
+    if (kind == 0) {
+        const char *v = "ApplicationStatus";
+        if (strcmp(key, "Id") == 0) v = "fix-my-embed";
+        else if (strcmp(key, "Title") == 0) v = "fix my embed";
+        else if (strcmp(key, "Status") == 0) v = "Active";
+        else if (strcmp(key, "IconName") == 0) v = "";
+        else if (strcmp(key, "OverlayIconName") == 0) v = "";
+        else if (strcmp(key, "AttentionIconName") == 0) v = "";
+        dbus_message_iter_open_container(&entry, DBUS_TYPE_VARIANT, "s", &var);
+        dbus_message_iter_append_basic(&var, DBUS_TYPE_STRING, &v);
+        dbus_message_iter_close_container(&entry, &var);
+    } else if (kind == 1) {
+        dbus_message_iter_open_container(&entry, DBUS_TYPE_VARIANT, "a(iiay)", &var);
+        if (strcmp(key, "IconPixmap") == 0) append_pixmaps(&var);
+        else { DBusMessageIter arr; dbus_message_iter_open_container(&var, DBUS_TYPE_ARRAY, "(iiay)", &arr); dbus_message_iter_close_container(&var, &arr); }
+        dbus_message_iter_close_container(&entry, &var);
+    } else if (kind == 2) {
+        dbus_message_iter_open_container(&entry, DBUS_TYPE_VARIANT, "b", &var);
+        dbus_bool_t b = FALSE;
+        dbus_message_iter_append_basic(&var, DBUS_TYPE_BOOLEAN, &b);
+        dbus_message_iter_close_container(&entry, &var);
+    } else if (kind == 3) {
+        dbus_message_iter_open_container(&entry, DBUS_TYPE_VARIANT, "o", &var);
+        const char *v = "/MenuBar";
+        dbus_message_iter_append_basic(&var, DBUS_TYPE_OBJECT_PATH, &v);
+        dbus_message_iter_close_container(&entry, &var);
+    } else if (kind == 4) {
+        uint32_t wid = 0;
+        dbus_message_iter_open_container(&entry, DBUS_TYPE_VARIANT, "u", &var);
+        dbus_message_iter_append_basic(&var, DBUS_TYPE_UINT32, &wid);
+        dbus_message_iter_close_container(&entry, &var);
+    } else if (kind == 5) {
+        dbus_message_iter_open_container(&entry, DBUS_TYPE_VARIANT, "(sa(iiay)ss)", &var);
+        DBusMessageIter st;
+        dbus_message_iter_open_container(&var, DBUS_TYPE_STRUCT, NULL, &st);
+        const char *empty = "";
+        dbus_message_iter_append_basic(&st, DBUS_TYPE_STRING, &empty);
+        append_pixmaps(&st);
+        const char *tt = "fix my embed";
+        dbus_message_iter_append_basic(&st, DBUS_TYPE_STRING, &tt);
+        dbus_message_iter_append_basic(&st, DBUS_TYPE_STRING, &empty);
+        dbus_message_iter_close_container(&var, &st);
+        dbus_message_iter_close_container(&entry, &var);
+    }
+    dbus_message_iter_close_container(dict, &entry);
+}
+
+static const char *sni_prop_kind(const char *name, int *kind) {
+    if (strcmp(name, "Category") == 0) { *kind = 0; return name; }
+    if (strcmp(name, "Id") == 0) { *kind = 0; return name; }
+    if (strcmp(name, "Title") == 0) { *kind = 0; return name; }
+    if (strcmp(name, "Status") == 0) { *kind = 0; return name; }
+    if (strcmp(name, "IconName") == 0) { *kind = 0; return name; }
+    if (strcmp(name, "OverlayIconName") == 0) { *kind = 0; return name; }
+    if (strcmp(name, "AttentionIconName") == 0) { *kind = 0; return name; }
+    if (strcmp(name, "IconPixmap") == 0) { *kind = 1; return name; }
+    if (strcmp(name, "OverlayIconPixmap") == 0) { *kind = 1; return name; }
+    if (strcmp(name, "AttentionIconPixmap") == 0) { *kind = 1; return name; }
+    if (strcmp(name, "ItemIsMenu") == 0) { *kind = 2; return name; }
+    if (strcmp(name, "Menu") == 0) { *kind = 3; return name; }
+    if (strcmp(name, "WindowId") == 0) { *kind = 4; return name; }
+    if (strcmp(name, "ToolTip") == 0) { *kind = 5; return name; }
+    return NULL;
+}
+
+static const char *sni_props[] = {
+    "Category", "Id", "Title", "Status", "WindowId", "IconName", "IconPixmap",
+    "OverlayIconName", "OverlayIconPixmap", "AttentionIconName", "AttentionIconPixmap",
+    "ItemIsMenu", "Menu", "ToolTip"
+};
+
+static void send_icon_changed(void) {
+    if (!g_conn) return;
+    DBusMessage *sig = dbus_message_new_signal("/StatusNotifierItem", "org.freedesktop.DBus.Properties", "PropertiesChanged");
+    if (sig) {
+        DBusMessageIter it, dict, inv;
+        dbus_message_iter_init_append(sig, &it);
+        const char *iface = "org.kde.StatusNotifierItem";
+        dbus_message_iter_append_basic(&it, DBUS_TYPE_STRING, &iface);
+        dbus_message_iter_open_container(&it, DBUS_TYPE_ARRAY, "{sv}", &dict);
+        append_sni_prop(&dict, "IconPixmap", 1);
+        dbus_message_iter_close_container(&it, &dict);
+        dbus_message_iter_open_container(&it, DBUS_TYPE_ARRAY, "s", &inv);
+        dbus_message_iter_close_container(&it, &inv);
+        dbus_connection_send(g_conn, sig, NULL);
+        dbus_message_unref(sig);
+    }
+    DBusMessage *nic = dbus_message_new_signal("/StatusNotifierItem", "org.kde.StatusNotifierItem", "NewIcon");
+    if (nic) {
+        dbus_connection_send(g_conn, nic, NULL);
+        dbus_message_unref(nic);
+    }
+    dbus_connection_flush(g_conn);
+}
+
+static void handle_properties(DBusMessage *msg) {
+    const char *iface = NULL, *prop = NULL;
+    if (!dbus_message_get_args(msg, NULL, DBUS_TYPE_STRING, &iface, DBUS_TYPE_STRING, &prop, DBUS_TYPE_INVALID)) return;
+    DBusMessage *reply = dbus_message_new_method_return(msg);
+    DBusMessageIter it, var;
+    dbus_message_iter_init_append(reply, &it);
+    if (strcmp(iface, "org.kde.StatusNotifierItem") == 0) {
+        int kind = -1;
+        if (sni_prop_kind(prop, &kind)) {
+            if (kind == 0) {
+                const char *v = "ApplicationStatus";
+                if (strcmp(prop, "Id") == 0) v = "fix-my-embed";
+                else if (strcmp(prop, "Title") == 0) v = "fix my embed";
+                else if (strcmp(prop, "Status") == 0) v = "Active";
+                else if (strcmp(prop, "IconName") == 0) v = "";
+                else if (strcmp(prop, "OverlayIconName") == 0) v = "";
+                else if (strcmp(prop, "AttentionIconName") == 0) v = "";
+                dbus_message_iter_open_container(&it, DBUS_TYPE_VARIANT, "s", &var);
+                dbus_message_iter_append_basic(&var, DBUS_TYPE_STRING, &v);
+                dbus_message_iter_close_container(&it, &var);
+            } else if (kind == 1) {
+                dbus_message_iter_open_container(&it, DBUS_TYPE_VARIANT, "a(iiay)", &var);
+                if (strcmp(prop, "IconPixmap") == 0) append_pixmaps(&var);
+                else { DBusMessageIter arr; dbus_message_iter_open_container(&var, DBUS_TYPE_ARRAY, "(iiay)", &arr); dbus_message_iter_close_container(&var, &arr); }
+                dbus_message_iter_close_container(&it, &var);
+            } else if (kind == 2) {
+                dbus_message_iter_open_container(&it, DBUS_TYPE_VARIANT, "b", &var);
+                dbus_bool_t b = FALSE;
+                dbus_message_iter_append_basic(&var, DBUS_TYPE_BOOLEAN, &b);
+                dbus_message_iter_close_container(&it, &var);
+            } else if (kind == 3) {
+                dbus_message_iter_open_container(&it, DBUS_TYPE_VARIANT, "o", &var);
+                const char *v = "/MenuBar";
+                dbus_message_iter_append_basic(&var, DBUS_TYPE_OBJECT_PATH, &v);
+                dbus_message_iter_close_container(&it, &var);
+            } else if (kind == 4) {
+                uint32_t wid = 0;
+                dbus_message_iter_open_container(&it, DBUS_TYPE_VARIANT, "u", &var);
+                dbus_message_iter_append_basic(&var, DBUS_TYPE_UINT32, &wid);
+                dbus_message_iter_close_container(&it, &var);
+            } else if (kind == 5) {
+                dbus_message_iter_open_container(&it, DBUS_TYPE_VARIANT, "(sa(iiay)ss)", &var);
+                DBusMessageIter st;
+                dbus_message_iter_open_container(&var, DBUS_TYPE_STRUCT, NULL, &st);
+                const char *empty = "";
+                dbus_message_iter_append_basic(&st, DBUS_TYPE_STRING, &empty);
+                append_pixmaps(&st);
+                const char *tt = "fix my embed";
+                dbus_message_iter_append_basic(&st, DBUS_TYPE_STRING, &tt);
+                dbus_message_iter_append_basic(&st, DBUS_TYPE_STRING, &empty);
+                dbus_message_iter_close_container(&var, &st);
+                dbus_message_iter_close_container(&it, &var);
+            }
+        }
+    } else if (strcmp(iface, "com.canonical.dbusmenu") == 0) {
+        if (strcmp(prop, "Version") == 0) {
+            uint32_t v = 3;
+            dbus_message_iter_open_container(&it, DBUS_TYPE_VARIANT, "u", &var);
+            dbus_message_iter_append_basic(&var, DBUS_TYPE_UINT32, &v);
+            dbus_message_iter_close_container(&it, &var);
+        } else if (strcmp(prop, "TextDirection") == 0) {
+            const char *v = "ltr";
+            dbus_message_iter_open_container(&it, DBUS_TYPE_VARIANT, "s", &var);
+            dbus_message_iter_append_basic(&var, DBUS_TYPE_STRING, &v);
+            dbus_message_iter_close_container(&it, &var);
+        } else if (strcmp(prop, "Status") == 0) {
+            const char *v = "normal";
+            dbus_message_iter_open_container(&it, DBUS_TYPE_VARIANT, "s", &var);
+            dbus_message_iter_append_basic(&var, DBUS_TYPE_STRING, &v);
+            dbus_message_iter_close_container(&it, &var);
+        }
+    }
+    dbus_connection_send(g_conn, reply, NULL);
+    dbus_message_unref(reply);
+}
+
+static void handle_get_all(DBusMessage *msg, const char *iface) {
+    DBusMessage *reply = dbus_message_new_method_return(msg);
+    DBusMessageIter it, dict;
+    dbus_message_iter_init_append(reply, &it);
+    dbus_message_iter_open_container(&it, DBUS_TYPE_ARRAY, "{sv}", &dict);
+    if (strcmp(iface, "org.kde.StatusNotifierItem") == 0) {
+        for (size_t i = 0; i < sizeof(sni_props) / sizeof(sni_props[0]); i++) {
+            int kind = 0;
+            sni_prop_kind(sni_props[i], &kind);
+            append_sni_prop(&dict, sni_props[i], kind);
+        }
+    } else if (strcmp(iface, "com.canonical.dbusmenu") == 0) {
+        DBusMessageIter entry, var;
+        const char *k = "Version"; uint32_t v = 3;
+        dbus_message_iter_open_container(&dict, DBUS_TYPE_DICT_ENTRY, NULL, &entry);
+        dbus_message_iter_append_basic(&entry, DBUS_TYPE_STRING, &k);
+        dbus_message_iter_open_container(&entry, DBUS_TYPE_VARIANT, "u", &var);
+        dbus_message_iter_append_basic(&var, DBUS_TYPE_UINT32, &v);
+        dbus_message_iter_close_container(&entry, &var);
+        dbus_message_iter_close_container(&dict, &entry);
+    }
+    dbus_message_iter_close_container(&it, &dict);
+    dbus_connection_send(g_conn, reply, NULL);
+    dbus_message_unref(reply);
+}
+
+static void handle_sni_method(DBusMessage *msg) {
+    const char *name = dbus_message_get_member(msg);
+    if (strcmp(name, "Activate") == 0) push_event(1);
+    else if (strcmp(name, "SecondaryActivate") == 0) push_event(2);
+    else if (strcmp(name, "ContextMenu") == 0) push_event(2);
+    DBusMessage *reply = dbus_message_new_method_return(msg);
+    dbus_connection_send(g_conn, reply, NULL);
+    dbus_message_unref(reply);
+}
+
+static void handle_menu_method(DBusMessage *msg) {
+    const char *name = dbus_message_get_member(msg);
+    DBusMessage *reply = NULL;
+    if (strcmp(name, "GetLayout") == 0) {
+        int32_t parent = 0, depth = 0;
+        dbus_message_get_args(msg, NULL, DBUS_TYPE_INT32, &parent, DBUS_TYPE_INT32, &depth, DBUS_TYPE_INVALID);
+        reply = dbus_message_new_method_return(msg);
+        DBusMessageIter it, st;
+        dbus_message_iter_init_append(reply, &it);
+        dbus_message_iter_append_basic(&it, DBUS_TYPE_UINT32, &g_rev);
+        dbus_message_iter_open_container(&it, DBUS_TYPE_STRUCT, NULL, &st);
+        if (parent == 0) append_layout(&st, 0, NULL, 1);
+        else if (parent == 1) append_layout(&st, 1, "Open fix my embed", 0);
+        else append_layout(&st, 2, "Quit", 0);
+        dbus_message_iter_close_container(&it, &st);
+    } else if (strcmp(name, "GetGroupProperties") == 0) {
+        reply = dbus_message_new_method_return(msg);
+        DBusMessageIter it, arr;
+        dbus_message_iter_init_append(reply, &it);
+        dbus_message_iter_open_container(&it, DBUS_TYPE_ARRAY, "(ia{sv})", &arr);
+        int32_t ids[2] = {1, 2};
+        const char *labels[2] = {"Open fix my embed", "Quit"};
+        for (int i = 0; i < 2; i++) {
+            DBusMessageIter st, dict, entry, var;
+            dbus_message_iter_open_container(&arr, DBUS_TYPE_STRUCT, NULL, &st);
+            dbus_message_iter_append_basic(&st, DBUS_TYPE_INT32, &ids[i]);
+            dbus_message_iter_open_container(&st, DBUS_TYPE_ARRAY, "{sv}", &dict);
+            const char *k = "label";
+            dbus_message_iter_open_container(&dict, DBUS_TYPE_DICT_ENTRY, NULL, &entry);
+            dbus_message_iter_append_basic(&entry, DBUS_TYPE_STRING, &k);
+            dbus_message_iter_open_container(&entry, DBUS_TYPE_VARIANT, "s", &var);
+            dbus_message_iter_append_basic(&var, DBUS_TYPE_STRING, &labels[i]);
+            dbus_message_iter_close_container(&entry, &var);
+            dbus_message_iter_close_container(&dict, &entry);
+            dbus_message_iter_close_container(&st, &dict);
+            dbus_message_iter_close_container(&arr, &st);
+        }
+        dbus_message_iter_close_container(&it, &arr);
+    } else if (strcmp(name, "Event") == 0) {
+        int32_t id = 0; const char *ev = NULL;
+        DBusMessageIter it;
+        dbus_message_iter_init(msg, &it);
+        dbus_message_iter_get_basic(&it, &id);
+        dbus_message_iter_next(&it);
+        dbus_message_iter_get_basic(&it, &ev);
+        if (ev && strcmp(ev, "clicked") == 0) {
+            if (id == 1) push_event(2);
+            else if (id == 2) push_event(3);
+        }
+        reply = dbus_message_new_method_return(msg);
+    } else if (strcmp(name, "EventGroup") == 0 || strcmp(name, "AboutToShow") == 0 || strcmp(name, "AboutToShowGroup") == 0) {
+        reply = dbus_message_new_method_return(msg);
+        if (strcmp(name, "AboutToShow") == 0) {
+            DBusMessageIter it; dbus_bool_t b = FALSE;
+            dbus_message_iter_init_append(reply, &it);
+            dbus_message_iter_append_basic(&it, DBUS_TYPE_BOOLEAN, &b);
+        }
+    } else {
+        reply = dbus_message_new_error(msg, DBUS_ERROR_UNKNOWN_METHOD, "unknown menu method");
+    }
+    if (reply) { dbus_connection_send(g_conn, reply, NULL); dbus_message_unref(reply); }
+}
+
+static DBusHandlerResult msg_filter(DBusConnection *conn, DBusMessage *msg, void *ud) {
+    (void)ud;
+    if (dbus_message_is_method_call(msg, "org.freedesktop.DBus.Properties", "Get")) {
+        handle_properties(msg);
+        return DBUS_HANDLER_RESULT_HANDLED;
+    }
+    if (dbus_message_is_method_call(msg, "org.freedesktop.DBus.Properties", "GetAll")) {
+        const char *iface = NULL;
+        dbus_message_get_args(msg, NULL, DBUS_TYPE_STRING, &iface, DBUS_TYPE_INVALID);
+        handle_get_all(msg, iface ? iface : "");
+        return DBUS_HANDLER_RESULT_HANDLED;
+    }
+    if (dbus_message_is_method_call(msg, "org.freedesktop.DBus.Properties", "Set")) {
+        DBusMessage *reply = dbus_message_new_method_return(msg);
+        dbus_connection_send(conn, reply, NULL);
+        dbus_message_unref(reply);
+        return DBUS_HANDLER_RESULT_HANDLED;
+    }
+    if (dbus_message_is_method_call(msg, "org.freedesktop.DBus.Introspectable", "Introspect")) {
+        const char *xml = "<node></node>";
+        DBusMessage *reply = dbus_message_new_method_return(msg);
+        DBusMessageIter it;
+        dbus_message_iter_init_append(reply, &it);
+        dbus_message_iter_append_basic(&it, DBUS_TYPE_STRING, &xml);
+        dbus_connection_send(conn, reply, NULL);
+        dbus_message_unref(reply);
+        return DBUS_HANDLER_RESULT_HANDLED;
+    }
+    if (dbus_message_is_method_call(msg, "org.freedesktop.DBus.Peer", "Ping")) {
+        DBusMessage *reply = dbus_message_new_method_return(msg);
+        dbus_connection_send(conn, reply, NULL);
+        dbus_message_unref(reply);
+        return DBUS_HANDLER_RESULT_HANDLED;
+    }
+    if (dbus_message_get_type(msg) == DBUS_MESSAGE_TYPE_METHOD_CALL) {
+        const char *iface = dbus_message_get_interface(msg);
+        if (iface && strcmp(iface, "org.kde.StatusNotifierItem") == 0) { handle_sni_method(msg); return DBUS_HANDLER_RESULT_HANDLED; }
+        if (iface && strcmp(iface, "com.canonical.dbusmenu") == 0) { handle_menu_method(msg); return DBUS_HANDLER_RESULT_HANDLED; }
+    }
+    return DBUS_HANDLER_RESULT_NOT_YET_HANDLED;
+}
+
+static void register_watcher(void) {
+    if (!g_conn) return;
+    DBusMessage *m = dbus_message_new_method_call("org.kde.StatusNotifierWatcher", "/StatusNotifierWatcher", "org.kde.StatusNotifierWatcher", "RegisterStatusNotifierItem");
+    if (!m) return;
+    const char *name = g_name;
+    dbus_message_append_args(m, DBUS_TYPE_STRING, &name, DBUS_TYPE_INVALID);
+    DBusMessage *r = dbus_connection_send_with_reply_and_block(g_conn, m, 1000, NULL);
+    if (r) dbus_message_unref(r);
+    dbus_message_unref(m);
+}
+
+int32_t fme_plat_tray_init(void) {
+    if (g_conn) return 1;
+    DBusError err;
+    dbus_error_init(&err);
+    dbus_threads_init_default();
+    g_conn = dbus_bus_get(DBUS_BUS_SESSION, &err);
+    if (!g_conn || dbus_error_is_set(&err)) { if (dbus_error_is_set(&err)) dbus_error_free(&err); g_conn = NULL; return 0; }
+    dbus_connection_set_exit_on_disconnect(g_conn, FALSE);
+    snprintf(g_name, sizeof(g_name), "org.kde.StatusNotifierItem-%d-1", (int)getpid());
+    dbus_bus_request_name(g_conn, g_name, DBUS_NAME_FLAG_DO_NOT_QUEUE, &err);
+    if (dbus_error_is_set(&err)) { dbus_error_free(&err); return 0; }
+    static DBusObjectPathVTable vt = { .message_function = msg_filter };
+    dbus_connection_register_object_path(g_conn, "/StatusNotifierItem", &vt, NULL);
+    dbus_connection_register_object_path(g_conn, "/MenuBar", &vt, NULL);
+    int has = dbus_bus_name_has_owner(g_conn, "org.kde.StatusNotifierWatcher", &err);
+    if (dbus_error_is_set(&err)) { dbus_error_free(&err); has = 0; }
+    if (!has) return 0;
+    register_watcher();
+    return 1;
+}
+
+int32_t fme_plat_tray_set_icon(const uint8_t *rgba, size_t len, uint32_t w, uint32_t h) {
+    if (!rgba || w == 0 || h == 0 || w > 256 || h > 256 || len < (size_t)w * h * 4) return 0;
+    if ((size_t)w * h * 4 > sizeof(g_icon)) return 0;
+    g_icon_w = w; g_icon_h = h;
+    for (size_t i = 0; i < (size_t)w * h; i++) {
+        uint8_t r = rgba[i * 4], g = rgba[i * 4 + 1], b = rgba[i * 4 + 2], a = rgba[i * 4 + 3];
+        g_icon[i * 4 + 0] = a;
+        g_icon[i * 4 + 1] = r;
+        g_icon[i * 4 + 2] = g;
+        g_icon[i * 4 + 3] = b;
+    }
+    g_has_icon = 1;
+    send_icon_changed();
+    return 1;
+}
+
+int32_t fme_plat_tray_set_tooltip(const uint8_t *text, size_t n) { (void)text; (void)n; return 1; }
+
+static void poll_listener(void) {
+    if (g_listen_fd < 0) return;
+    for (;;) {
+        int fd = accept(g_listen_fd, NULL, NULL);
+        if (fd < 0) break;
+        char buf[32];
+        ssize_t n = read(fd, buf, sizeof(buf));
+        close(fd);
+        if (n > 0) push_event(2);
+    }
+}
+
+int32_t fme_plat_tray_poll(void) {
+    if (g_conn) dbus_connection_read_write_dispatch(g_conn, 0);
+    poll_listener();
+    return pop_event();
+}
+
+void fme_plat_tray_destroy(void) {
+    if (g_conn) {
+        dbus_connection_unregister_object_path(g_conn, "/StatusNotifierItem");
+        dbus_connection_unregister_object_path(g_conn, "/MenuBar");
+        dbus_connection_unref(g_conn);
+        g_conn = NULL;
+    }
+}
+
+static const char *runtime_dir(void) {
+    const char *r = getenv("XDG_RUNTIME_DIR");
+    if (r && r[0]) return r;
+    return "/tmp";
+}
+
+int32_t fme_plat_single_instance(void) {
+    uid_t uid = getuid();
+    char lock_path[512], sock_path[600];
+    snprintf(lock_path, sizeof(lock_path), "%s/fix-my-embed-%u.lock", runtime_dir(), (unsigned)uid);
+    snprintf(sock_path, sizeof(sock_path), "%s/fix-my-embed-%u.sock", runtime_dir(), (unsigned)uid);
+    int lfd = open(lock_path, O_CREAT | O_RDWR | O_CLOEXEC, 0600);
+    if (lfd >= 0) {
+        if (flock(lfd, LOCK_EX | LOCK_NB) != 0) {
+            close(lfd);
+            for (int i = 0; i < 20; i++) {
+                int s = socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0);
+                if (s >= 0) {
+                    struct sockaddr_un sa;
+                    memset(&sa, 0, sizeof(sa));
+                    sa.sun_family = AF_UNIX;
+                    snprintf(sa.sun_path, sizeof(sa.sun_path), "%s", sock_path);
+                    if (connect(s, (struct sockaddr *)&sa, sizeof(sa)) == 0) {
+                        ssize_t w = write(s, "show", 4);
+                        (void)w;
+                        close(s);
+                        return 0;
+                    }
+                    close(s);
+                }
+                struct timespec ts = {0, 50000000};
+                nanosleep(&ts, NULL);
+            }
+            return 0;
+        }
+        g_lock_fd = lfd;
+    }
+    unlink(sock_path);
+    int s = socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC | SOCK_NONBLOCK, 0);
+    if (s >= 0) {
+        struct sockaddr_un sa;
+        memset(&sa, 0, sizeof(sa));
+        sa.sun_family = AF_UNIX;
+        snprintf(sa.sun_path, sizeof(sa.sun_path), "%s", sock_path);
+        if (bind(s, (struct sockaddr *)&sa, sizeof(sa)) == 0 && listen(s, 8) == 0) {
+            g_listen_fd = s;
+        } else {
+            close(s);
+        }
+    }
+    return 1;
+}
+
+int32_t fme_plat_message(const uint8_t *title, size_t tn, const uint8_t *text, size_t xn, int32_t kind) {
+    char *wt = dup_utf8(title, tn);
+    char *wx = dup_utf8(text, xn);
+    if (!wt || !wx) { free(wt); free(wx); return 0; }
+    const char *prog = NULL;
+    char *args[12];
+    int k = 0;
+    if (kind == 1 || kind == 2) {
+        if (access("/usr/bin/zenity", X_OK) == 0) { prog = "/usr/bin/zenity"; args[k++] = "zenity"; args[k++] = "--question"; args[k++] = "--title"; args[k++] = wt; args[k++] = "--text"; args[k++] = wx; args[k++] = "--ok-label=Yes"; args[k++] = "--cancel-label=No"; }
+        else if (access("/usr/bin/kdialog", X_OK) == 0) { prog = "/usr/bin/kdialog"; args[k++] = "kdialog"; args[k++] = "--title"; args[k++] = wt; args[k++] = "--yesno"; args[k++] = wx; }
+    } else {
+        if (access("/usr/bin/zenity", X_OK) == 0) { prog = "/usr/bin/zenity"; args[k++] = "zenity"; args[k++] = kind == 3 ? "--error" : "--info"; args[k++] = "--title"; args[k++] = wt; args[k++] = "--text"; args[k++] = wx; }
+        else if (access("/usr/bin/kdialog", X_OK) == 0) { prog = "/usr/bin/kdialog"; args[k++] = "kdialog"; args[k++] = "--title"; args[k++] = wt; args[k++] = kind == 3 ? "--error" : "--msgbox"; args[k++] = wx; }
+    }
+    int result = 0;
+    if (prog) {
+        args[k] = NULL;
+        pid_t pid = fork();
+        if (pid == 0) {
+            execv(prog, args);
+            _exit(127);
+        } else if (pid > 0) {
+            int st = 0;
+            waitpid(pid, &st, 0);
+            if (WIFEXITED(st) && WEXITSTATUS(st) == 0) result = 1;
+            else if (kind == 1 || kind == 2) result = 2;
+        }
+    }
+    free(wt); free(wx);
+    return result;
+}
+
+int32_t fme_plat_create_shortcut(const uint8_t *lnk, size_t ln, const uint8_t *target, size_t tn,
+                                  const uint8_t *args, size_t an, const uint8_t *cwd, size_t cn,
+                                  const uint8_t *desc, size_t dn) {
+    (void)cwd; (void)cn; (void)desc; (void)dn;
+    char *p = dup_utf8(lnk, ln);
+    char *t = dup_utf8(target, tn);
+    char *a = dup_utf8(args, an);
+    if (!p || !t || !a) { free(p); free(t); free(a); return 0; }
+    FILE *f = fopen(p, "wb");
+    int ok = 0;
+    if (f) {
+        fprintf(f, "[Desktop Entry]\nType=Application\nName=fix my embed\nExec=\"%s\" %s\nTerminal=false\nCategories=Utility;\n", t, a);
+        ok = fclose(f) == 0 ? 1 : 0;
+    }
+    free(p); free(t); free(a);
+    return ok;
+}
+
+int32_t fme_plat_replace_file(const uint8_t *new_path, size_t nn, const uint8_t *target, size_t tn) {
+    char *np = dup_utf8(new_path, nn);
+    char *tp = dup_utf8(target, tn);
+    if (!np || !tp) { free(np); free(tp); return 0; }
+    char old[1024];
+    snprintf(old, sizeof(old), "%s.old", tp);
+    unlink(old);
+    int had = (access(tp, F_OK) == 0);
+    if (had && rename(tp, old) != 0) { free(np); free(tp); return 0; }
+    if (rename(np, tp) != 0) {
+        if (had) rename(old, tp);
+        free(np); free(tp);
+        return 0;
+    }
+    chmod(tp, 0755);
+    if (had) unlink(old);
+    free(np); free(tp);
+    return 1;
+}
+
+int32_t fme_plat_chmod_exec(const uint8_t *path, size_t n) {
+    char *p = dup_utf8(path, n);
+    if (!p) return 0;
+    int ok = chmod(p, 0755) == 0 ? 1 : 0;
+    free(p);
+    return ok;
+}
+
+int32_t fme_plat_wait_pid(uint32_t pid, uint32_t timeout_ms) {
+    if (pid == 0) return 1;
+    uint64_t waited = 0;
+    while (waited <= timeout_ms) {
+        if (kill((pid_t)pid, 0) != 0 && errno == ESRCH) return 1;
+        struct timespec ts = {0, 20000000};
+        nanosleep(&ts, NULL);
+        waited += 20;
+    }
+    return 0;
+}
+
+void fme_plat_delete_later(const uint8_t *path, size_t n) {
+    char *p = dup_utf8(path, n);
+    if (!p) return;
+    pid_t pid = fork();
+    if (pid == 0) {
+        setsid();
+        struct timespec ts = {1, 0};
+        nanosleep(&ts, NULL);
+        execl("/bin/rm", "rm", "-rf", "--", p, (char *)NULL);
+        _exit(127);
+    }
+    free(p);
+}
+
+int32_t fme_plat_reduced_motion(void) { return 0; }
+
+int32_t fme_plat_activate_window(void) { return 0; }
+
+int32_t fme_plat_has_overlay(void) { return 0; }
+
+int32_t fme_plat_request_quit(void) { return 0; }
+
+int32_t fme_plat_overlay_extract(const uint8_t *target, size_t tn) { (void)target; (void)tn; return 0; }

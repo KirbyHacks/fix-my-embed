@@ -8,7 +8,7 @@
 
 <p align="center">
   <a href="#install"><img alt="Windows and Linux" src="https://img.shields.io/badge/Windows_%C2%B7_Linux-x86__64-353535?style=flat-square&amp;labelColor=191919"></a>
-  <a href="#build"><img alt="Written in Rust" src="https://img.shields.io/badge/Rust-2024-353535?style=flat-square&amp;logo=rust&amp;labelColor=191919"></a>
+  <a href="#build"><img alt="Written in Blood" src="https://img.shields.io/badge/Blood-0.0.19-353535?style=flat-square&amp;labelColor=191919"></a>
   <a href="LICENSE"><img alt="MIT license" src="https://img.shields.io/badge/license-MIT-353535?style=flat-square&amp;labelColor=191919"></a>
 </p>
 
@@ -74,15 +74,31 @@ TikTok short links keep their `vm.` or `vt.` prefix.
 
 ## Build
 
-Install [Rust](https://rustup.rs/) and run these commands in the project directory:
+The app is written in [Blood](https://github.com/anomalyco/blood) 0.0.19. Install `blood` and Clang 16+ for the target platform, and point `BLOOD_SRC` at a Blood source checkout that contains `pkg/ui`. The app code lives in `blood/`, `platform/` and `panel/`; the build scripts sync those packages into the checkout and compile `panel.main`.
+
+Linux:
 
 ```sh
-cargo test --locked
-cargo build --release --locked
+BLOOD_SRC=/path/to/blood bash packaging/build-linux.sh
 ```
 
-The executable is in `target/release/`. Windows GNU builds need MinGW-w64 with `dlltool` on `PATH`.
+This writes the binary, setup packages and AppImage to `dist/linux/`. Packaging needs `dpkg-deb`, `bsdtar` and `zstd`; set `APPIMAGETOOL` for the AppImage.
+
+Windows PowerShell:
+
+```powershell
+$env:BLOOD_SRC = "C:\path\to\blood"
+powershell -File packaging\build-windows.ps1
+```
+
+This writes `fix-my-embed.exe`, the self-extracting `fix-my-embed-windows-x86_64-setup.exe` and the portable ZIP to `dist\windows\`. The setup payload uses the `FMESETUP` trailer read by `platform/windows/platform_win.c`.
+
+Tests in the Blood packages run with `blood test` from the same synced checkout:
+
+```sh
+blood test fme
+```
 
 ## License
 
-[MIT](LICENSE) © 2026 rLow. Built with [Rune](https://github.com/anomalyco/rune). Brand icons by [Simple Icons](https://simpleicons.org/).
+[MIT](LICENSE) © 2026 rLow. Built with [Blood](https://github.com/anomalyco/blood). Brand icons by [Simple Icons](https://simpleicons.org/).

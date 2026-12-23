@@ -1,0 +1,503 @@
+namespace fme
+
+pub const CURRENT_VERSION: str = "0.1.0"
+const RELEASES: str = "https://github.com/KirbyHacks/fix-my-embed/releases"
+const PUBLIC_KEY: str = "untrusted comment: minisign public key 7982AE50013F74B7\nRWS3dD8BUK6CeQpw4w3uQF2x/vXJgzwvf9DrbRdwEyPBJPRgPUPg07hf"
+const MAX_BYTES: u64 = 67108864u64
+const CHECK_MAX: u64 = 16384u64
+
+@derive(Eq, Copy)
+pub enum TargetKind { Binary, AppImage, Debian, Arch }
+
+pub struct TargetInfo {
+    pub kind: TargetKind
+    pub path: str
+    pub file: str
+}
+
+pub struct OfferInfo {
+    pub version: str
+    pub file: str
+    pub hash: str
+    pub kind: TargetKind
+    pub target: str
+}
+
+pub struct ApplyPlan {
+    pub kind: TargetKind
+    pub staged: str
+    pub target: str
+    pub program: str
+    pub dir: str
+    pub offer_path: str
+}
+
+fn trim_line(s: str) -> str {
+    let e = s.len()
+    while e > 0 && (s.byte(e - 1) == 13 || s.byte(e - 1) == 10) { e -= 1 }
+    s[0..e].clone()
+}
+
+fn lower_str(s: str) -> str {
+    let bytes = std.bytes.of_str(s)
+    let i: u64 = 0
+    while i < bytes.len() {
+        let b = bytes[i]
+        if b >= 65 && b <= 90 { bytes[i] = b + 32 }
+        i += 1
+    }
+    std.text.from_utf8_lossy(bytes)
+}
+
+fn decode_line(line: str) -> Option<Vec<u8>> {
+    let bytes = std.bytes.of_str(trim_line(line))
+    let out = try { std.enc.base64_decode_vec(bytes.view_of(), .Standard)? } catch { _ => return .None }
+    Option.Some { value: out }
+}
+
+fn ed_key(key: [u8; 32], msg: [u8], sig: [u8]) -> bool {
+    std.crypto.ed25519_verify_bytes(key, msg, sig) is .Valid
+}
+
+// Minisign Ed25519 (legacy "Ed" or prehashed BLAKE2b "ED") with its global comment signature.
+pub fn verify_manifest(key_text: str, data: [u8], sig_text: str) -> bool {
+    let kl = key_text.split("\n")
+    if kl.len() < 2 { return false }
+    let kb = match decode_line(kl[1]) { .Some(v) => v, .None => return false }
+    if kb.len() != 42 { return false }
+    if kb.byte(0) != 69 { return false }
+    let key_prehashed = kb.byte(1) == 68
+    if kb.byte(1) != 100 && !key_prehashed { return false }
+    let sl = sig_text.split("\n")
+    if sl.len() < 4 { return false }
+    let sb = match decode_line(sl[1]) { .Some(v) => v, .None => return false }
+    if sb.len() != 74 { return false }
+    if sb.byte(0) != 69 { return false }
+    let sig_prehashed = sb.byte(1) == 68
+    if sb.byte(1) != 100 && !sig_prehashed { return false }
+    let i: u64 = 0
+    while i < 8 {
+        if kb[i + 2] != sb[i + 2] { return false }
+        i += 1
+    }
+    let comment_line = trim_line(sl[2])
+    if !comment_line.starts_with("trusted comment: ") { return false }
+    let comment = comment_line[17..comment_line.len()]
+    let gb = match decode_line(sl[3]) { .Some(v) => v, .None => return false }
+    if gb.len() != 64 { return false }
+    let key: [u8; 32] = [0u8; 32]
+    i = 0
+    while i < 32 {
+        key[i] = kb[i + 10]
+        i += 1
+    }
+    let sig64: [u8; 64] = [0u8; 64]
+    i = 0
+    while i < 64 {
+        sig64[i] = sb[i + 10]
+        i += 1
+    }
+    let signed_ok = if sig_prehashed || key_prehashed {
+        let digest = std.crypto.blake2b_512(data)
+        ed_key(key, digest, sig64)
+    } else {
+        ed_key(key, data, sig64)
+    }
+    if !signed_ok { return false }
+    let global: Vec<u8> = []
+    i = 0
+    while i < 64 {
+        global.push(sig64[i])
+        i += 1
+    }
+    global.push_bytes(std.bytes.of_str(comment).view_of())
+    ed_key(key, global.view_of(), gb.view_of())
+}
+
+@derive(Eq, Copy)
+pub struct Semver { pub major: u64, pub minor: u64, pub patch: u64 }
+
+fn parse_num(s: str) -> Option<u64> {
+    if s.len() == 0 { return .None }
+    if s.len() > 1 && s.byte(0) == 48 { return .None }
+    let v: u64 = 0
+    let i: u64 = 0
+    while i < s.len() {
+        let b = s.byte(i)
+        if b < 48 || b > 57 { return .None }
+        v = v * 10u64 + (b - 48u8).to_u64()
+        i += 1
+    }
+    Option<u64>.Some { value: v }
+}
+
+pub fn parse_semver(text: str) -> Option<Semver> {
+    let s = trim_line(text)
+    let parts = s.split(".")
+    if parts.len() != 3 { return .None }
+    let a = parse_num(parts[0])
+    let b = parse_num(parts[1])
+    let c = parse_num(parts[2])
+    match (a, b, c) {
+        (.Some(x), .Some(y), .Some(z)) => Option<Semver>.Some { value: Semver { major: x, minor: y, patch: z } },
+        _ => .None
+    }
+}
+
+pub fn is_upgrade(candidate: str, current: str) -> bool {
+    if candidate.contains("-") || candidate.contains("+") { return false }
+    let a = match parse_semver(candidate) { .Some(v) => v, .None => return false }
+    let b = match parse_semver(current) { .Some(v) => v, .None => return false }
+    if a.major != b.major { return a.major > b.major }
+    if a.minor != b.minor { return a.minor > b.minor }
+    a.patch > b.patch
+}
+
+fn valid_hash(s: str) -> bool {
+    if s.len() != 64 { return false }
+    let i: u64 = 0
+    while i < 64 {
+        let b = s.byte(i)
+        let ok = (b >= 48 && b <= 57) || (b >= 97 && b <= 102) || (b >= 65 && b <= 70)
+        if !ok { return false }
+        i += 1
+    }
+    true
+}
+
+fn json_str_field(c: std.json.Cursor, name: str) -> Option<str> {
+    let v = try { c.field(name)?.as_str()? } catch { _ => return .None }
+    Option<str>.Some { value: v }
+}
+
+pub fn parse_manifest(data: [u8], current: str, filename: str) -> Option<OfferInfo> {
+    let check = std.json.Cursor.new(data)
+    try { check.skip_value()? } catch { _ => return .None }
+    if !check.at_end() { return .None }
+    let root = std.json.Cursor.new(data)
+    let version = match json_str_field(root, "version") { .Some(v) => trim_line(v), .None => return .None }
+    if !is_upgrade(version, current) { return .None }
+    let hashes = try { root.field("sha256")? } catch { _ => return .None }
+    let hash = match json_str_field(hashes, filename) { .Some(v) => v, .None => return .None }
+    if !valid_hash(hash) { return .None }
+    Option<OfferInfo>.Some { value: OfferInfo { version, file: filename.clone(), hash: lower_str(hash), kind: TargetKind.Binary, target: "" } }
+}
+
+pub fn file_for(kind: TargetKind, version: str) -> str {
+    match kind {
+        .Binary => if std.os.windows() { "fix-my-embed.exe".clone() } else { "fix-my-embed-linux-x86_64.bin".clone() }
+        .AppImage => "fix-my-embed-linux-x86_64.AppImage".clone()
+        .Debian => "fix-my-embed_${version}_amd64.deb"
+        .Arch => "fix-my-embed-${version}-1-x86_64.pkg.tar.zst"
+    }
+}
+
+// Parses the manifest's version, then looks up the digest for the file this target installs.
+pub fn offer_for(kind: TargetKind, key_text: str, data: [u8], sig_text: str, current: str) -> Option<OfferInfo> {
+    if !verify_manifest(key_text, data, sig_text) { return .None }
+    let check = std.json.Cursor.new(data)
+    try { check.skip_value()? } catch { _ => return .None }
+    if !check.at_end() { return .None }
+    let root = std.json.Cursor.new(data)
+    let version = match json_str_field(root, "version") { .Some(v) => trim_line(v), .None => return .None }
+    if !is_upgrade(version, current) { return .None }
+    let filename = file_for(kind, version)
+    let hashes = try { root.field("sha256")? } catch { _ => return .None }
+    let hash = match json_str_field(hashes, filename) { .Some(v) => v, .None => return .None }
+    if !valid_hash(hash) { return .None }
+    Option<OfferInfo>.Some { value: OfferInfo { version, file: filename.clone(), hash: lower_str(hash), kind, target: "" } }
+}
+
+fn path_exists(path: str) -> bool needs { std.sys.Fs } {
+    try { std.sys.Fs.exists(path)? } catch { _ => false }
+}
+
+fn file_size(path: str) -> u64 needs { std.sys.Fs } {
+    try { std.sys.Fs.stat(path)?.len } catch { _ => 0u64 }
+}
+
+fn env_or(name: str, fallback: str) -> str needs { std.sys.Env } {
+    try { std.os.env(name)? } catch { _ => fallback.clone() }
+}
+
+pub fn host_temp_dir() -> str needs { std.sys.Env } {
+    if std.os.windows() {
+        let a = env_or("TEMP", "")
+        if a.len() > 0 { return a }
+        let b = env_or("TMP", "")
+        if b.len() > 0 { return b }
+        return ".".clone()
+    }
+    let t = env_or("TMPDIR", "")
+    if t.len() > 0 { return t }
+    "/tmp".clone()
+}
+
+pub fn target_path() -> str needs { std.sys.Process } {
+    try { std.sys.Process.self_path()? } catch { _ => "".clone() }
+}
+
+pub fn detect_target() -> Option<TargetInfo> needs { std.sys.Fs, std.sys.Env, std.sys.Process } {
+    if std.os.windows() {
+        return Option<TargetInfo>.Some { value: TargetInfo { kind: TargetKind.Binary, path: target_path(), file: "fix-my-embed.exe".clone() } }
+    }
+    let exe = target_path()
+    if exe.len() == 0 { return .None }
+    let appimage = env_or("APPIMAGE", "")
+    let appdir = env_or("APPDIR", "")
+    if appimage.len() > 0 && appdir.len() > 0 && exe.starts_with(appdir) {
+        return Option<TargetInfo>.Some { value: TargetInfo { kind: TargetKind.AppImage, path: appimage, file: "fix-my-embed-linux-x86_64.AppImage".clone() } }
+    }
+    if exe == "/usr/bin/fix-my-embed" {
+        if path_exists("/var/lib/dpkg/info/fix-my-embed.list") {
+            return Option<TargetInfo>.Some { value: TargetInfo { kind: TargetKind.Debian, path: "/usr/bin/fix-my-embed".clone(), file: "".clone() } }
+        }
+        let cmd = std.sys.command("/usr/bin/pacman")
+        std.sys.arg(mut cmd, "-Qq")
+        std.sys.arg(mut cmd, "fix-my-embed")
+        let ok = try { let _ = std.sys.Process.run(cmd)?; true } catch { _ => false }
+        if ok {
+            return Option<TargetInfo>.Some { value: TargetInfo { kind: TargetKind.Arch, path: "/usr/bin/fix-my-embed".clone(), file: "".clone() } }
+        }
+        return .None
+    }
+    Option<TargetInfo>.Some { value: TargetInfo { kind: TargetKind.Binary, path: exe, file: "fix-my-embed-linux-x86_64.bin".clone() } }
+}
+
+fn curl_program() -> str needs { std.sys.Env } {
+    if std.os.windows() {
+        let root = env_or("SystemRoot", "C:\\Windows")
+        return "${root}\\System32\\curl.exe"
+    }
+    "/usr/bin/curl".clone()
+}
+
+pub fn download_file(url: str, path: str, limit: u64, max_time_s: u64) -> bool needs { std.sys.Fs, std.sys.Process, std.sys.Env } {
+    let _ = try { std.sys.Fs.remove(path)?; true } catch { _ => false }
+    let cmd = std.sys.command(curl_program())
+    std.sys.arg(mut cmd, "-q")
+    std.sys.arg(mut cmd, "--fail")
+    std.sys.arg(mut cmd, "--silent")
+    std.sys.arg(mut cmd, "--location")
+    std.sys.arg(mut cmd, "--proto")
+    std.sys.arg(mut cmd, "=https")
+    std.sys.arg(mut cmd, "--proto-redir")
+    std.sys.arg(mut cmd, "=https")
+    std.sys.arg(mut cmd, "--connect-timeout")
+    std.sys.arg(mut cmd, "10")
+    std.sys.arg(mut cmd, "--max-time")
+    std.sys.arg(mut cmd, "${max_time_s}")
+    std.sys.arg(mut cmd, "--max-filesize")
+    std.sys.arg(mut cmd, "${limit}")
+    std.sys.arg(mut cmd, "--output")
+    std.sys.arg(mut cmd, path)
+    std.sys.arg(mut cmd, url)
+    let ok = try { let _ = std.sys.Process.run(cmd)?; true } catch { _ => false }
+    if !ok { return false }
+    let size = file_size(path)
+    size > 0 && size <= limit
+}
+
+fn read_file(path: str) -> Vec<u8> needs { std.sys.Fs } {
+    try { std.sys.Fs.read(path)? } catch { _ => Vec.new() }
+}
+
+fn write_text(path: str, text: str) needs { std.sys.Fs } {
+    let bytes = std.bytes.of_str(text)
+    let _ = try { std.sys.Fs.write_atomic(path, bytes.view_of())?; true } catch { _ => false }
+}
+
+// Child mode: fetch, verify and write the offer file.
+pub fn check_to_file(out_path: str) -> bool needs { std.sys.Fs, std.sys.Env, std.sys.Process } {
+    let target = match detect_target() { .Some(t) => t, .None => { write_text(out_path, "2\n"); return false } }
+    let dir = "${out_path}.d"
+    let _ = try { std.sys.Fs.remove_tree(dir)?; true } catch { _ => false }
+    let _ = try { std.sys.Fs.make_dir_all(dir)?; true } catch { _ => false }
+    let manifest_path = std.path.join(dir, "updates.json")
+    let sig_path = std.path.join(dir, "updates.json.minisig")
+    let url_m = "${RELEASES}/latest/download/updates.json"
+    let url_s = "${RELEASES}/latest/download/updates.json.minisig"
+    if !download_file(url_m, manifest_path, CHECK_MAX, 25u64) || !download_file(url_s, sig_path, CHECK_MAX, 25u64) {
+        let _ = try { std.sys.Fs.remove_tree(dir)?; true } catch { _ => false }
+        write_text(out_path, "2\n")
+        return false
+    }
+    let data = read_file(manifest_path)
+    let sig = try { std.sys.Fs.read_text(sig_path)? } catch { _ => "".clone() }
+    let _ = try { std.sys.Fs.remove_tree(dir)?; true } catch { _ => false }
+    let offer = match offer_for(target.kind, PUBLIC_KEY, data.view_of(), sig, CURRENT_VERSION) {
+        .Some(o) => o,
+        .None => { write_text(out_path, "0\n"); return true }
+    }
+    let kind = match target.kind { .Binary => "binary", .AppImage => "appimage", .Debian => "debian", .Arch => "arch" }
+    let text = "1\n${offer.version}\n${offer.file}\n${offer.hash}\n${kind}\n${target.path}\n"
+    write_text(out_path, text)
+    true
+}
+
+fn split_lines(text: str) -> Vec<str> {
+    let out: Vec<str> = []
+    for line in text.split("\n") { out.push(trim_line(line)) }
+    let _ = out
+    out
+}
+
+pub fn parse_offer_file(text: str) -> Option<OfferInfo> {
+    let l = split_lines(text)
+    if l.len() < 6 || l[0] != "1" { return .None }
+    let kind = if l[4] == "appimage" { TargetKind.AppImage } else if l[4] == "debian" { TargetKind.Debian } else if l[4] == "arch" { TargetKind.Arch } else { TargetKind.Binary }
+    Option<OfferInfo>.Some { value: OfferInfo { version: l[1].clone(), file: l[2].clone(), hash: l[3].clone(), kind, target: l[5].clone() } }
+}
+
+pub fn spawn_program(program: str, args: Vec<str>) -> bool needs { std.sys.Process } {
+    if program.len() == 0 { return false }
+    let cmd = std.sys.command(program)
+    for a in args { std.sys.arg(mut cmd, a) }
+    let opts = std.sys.SpawnOptions {
+        stdin: std.sys.StdinMode.Null,
+        stdout: std.sys.Stream.Null,
+        stderr: std.sys.Stream.Null,
+        own_group: true,
+        reset_sigpipe: true,
+        detached: true,
+    }
+    let child = try { std.sys.spawn_io(cmd, opts)? } catch { _ => return false }
+    detach_child(move child)
+}
+
+pub fn spawn_self(args: Vec<str>) -> bool needs { std.sys.Process } {
+    let exe = target_path()
+    spawn_program(exe, args)
+}
+
+fn detach_child(move child: std.sys.IoChild) -> bool needs { std.sys.Process } {
+    match std.sys.IoChild.detach(move child) {
+        std.Result.Ok { .. } => true,
+        std.Result.Err { error: e } => {
+            let std.sys.IoDetachError { child: c, error: _ } = move e
+            std.sys.IoChild.abort(move c)
+            false
+        }
+    }
+}
+
+pub fn spawn_check(out_path: str) -> bool needs { std.sys.Process } {
+    let args: Vec<str> = ["--update-check".clone(), out_path.clone()]
+    spawn_self(args)
+}
+
+pub fn spawn_apply(offer_path: str, parent_pid: u32, result_path: str) -> bool needs { std.sys.Process } {
+    let args: Vec<str> = ["--update-apply".clone(), offer_path.clone(), "${parent_pid}".clone(), result_path.clone()]
+    spawn_self(args)
+}
+
+pub fn sha256_hex(path: str) -> str needs { std.sys.Fs } {
+    let data = read_file(path)
+    let digest = std.crypto.sha256(data.view_of())
+    std.enc.hex_str(digest)
+}
+
+pub fn launch_updated(program: str, kind: TargetKind) -> bool needs { std.sys.Process, std.sys.Env } {
+    let cmd = std.sys.command(program)
+    std.sys.arg(mut cmd, "--updated")
+    if kind is .AppImage {
+        let entries: Vec<str> = []
+        for raw in std.os.environ_bytes() {
+            let s = std.text.from_utf8_lossy(raw.view_of())
+            if !s.starts_with("APPIMAGE=") && !s.starts_with("APPDIR=") && !s.starts_with("LD_LIBRARY_PATH=") {
+                entries.push(s)
+            }
+        }
+        cmd.env = std.Option.Some { value: entries }
+    }
+    let opts = std.sys.SpawnOptions {
+        stdin: std.sys.StdinMode.Null,
+        stdout: std.sys.Stream.Null,
+        stderr: std.sys.Stream.Null,
+        own_group: true,
+        reset_sigpipe: true,
+        detached: true,
+    }
+    let child = try { std.sys.spawn_io(cmd, opts)? } catch { _ => return false }
+    detach_child(move child)
+}
+
+// Child mode, shared part: download, verify, and either install a system package or stage a
+// binary/AppImage replacement. The caller waits for the old process and swaps the file.
+pub fn apply_prepare(offer_path: str, parent_pid: u32) -> Option<ApplyPlan> needs { std.sys.Fs, std.sys.Env, std.sys.Process } {
+    let text = try { std.sys.Fs.read_text(offer_path)? } catch { _ => return .None }
+    let offer = match parse_offer_file(text) { .Some(o) => o, .None => return .None }
+    if offer.target.len() == 0 { return .None }
+    let binary_like = offer.kind is .Binary || offer.kind is .AppImage
+    let dir = if binary_like {
+        std.path.join(std.path.parent(offer.target) ?? ".", ".fme-update-${parent_pid}")
+    } else {
+        std.path.join(host_temp_dir(), "fme-update-${parent_pid}")
+    }
+    let _ = try { std.sys.Fs.remove_tree(dir)?; true } catch { _ => false }
+    let _ = try { std.sys.Fs.make_dir_all(dir)?; true } catch { _ => false }
+    let file = std.path.join(dir, offer.file)
+    let url = "${RELEASES}/download/v${offer.version}/${offer.file}"
+    if !download_file(url, file, MAX_BYTES, 180u64) {
+        let _ = try { std.sys.Fs.remove_tree(dir)?; true } catch { _ => false }
+        return .None
+    }
+    if sha256_hex(file) != offer.hash {
+        let _ = try { std.sys.Fs.remove_tree(dir)?; true } catch { _ => false }
+        return .None
+    }
+    let target_str = offer.target.clone()
+    if binary_like {
+        return Option<ApplyPlan>.Some { value: ApplyPlan { kind: offer.kind, staged: file, target: target_str.clone(), program: target_str, dir, offer_path: offer_path.clone() } }
+    }
+    let ok = if offer.kind is .Debian {
+        let cmd = std.sys.command("/usr/bin/pkexec")
+        std.sys.arg(mut cmd, "/usr/bin/apt-get")
+        std.sys.arg(mut cmd, "install")
+        std.sys.arg(mut cmd, "--no-remove")
+        std.sys.arg(mut cmd, "-y")
+        std.sys.arg(mut cmd, file)
+        try { let _ = std.sys.Process.run(cmd)?; true } catch { _ => false }
+    } else {
+        let cmd = std.sys.command("/usr/bin/pkexec")
+        std.sys.arg(mut cmd, "/usr/bin/pacman")
+        std.sys.arg(mut cmd, "-U")
+        std.sys.arg(mut cmd, "--noconfirm")
+        std.sys.arg(mut cmd, file)
+        try { let _ = std.sys.Process.run(cmd)?; true } catch { _ => false }
+    }
+    if !ok {
+        let _ = try { std.sys.Fs.remove_tree(dir)?; true } catch { _ => false }
+        return .None
+    }
+    Option<ApplyPlan>.Some { value: ApplyPlan { kind: offer.kind, staged: file, target: target_str, program: "/usr/bin/fix-my-embed".clone(), dir, offer_path: offer_path.clone() } }
+}
+
+pub fn cleanup_plan(plan: ApplyPlan) needs { std.sys.Fs } {
+    let _ = try { std.sys.Fs.remove_tree(plan.dir)?; true } catch { _ => false }
+    let _ = try { std.sys.Fs.remove(plan.offer_path)?; true } catch { _ => false }
+}
+
+pub fn cleanup_offer(offer_path: str) needs { std.sys.Fs } {
+    let _ = try { std.sys.Fs.remove(offer_path)?; true } catch { _ => false }
+}
+
+test "stable semver comparisons only upgrade" {
+    assert is_upgrade("1.2.3", "1.2.2")
+    assert is_upgrade("1.10.0", "1.9.9")
+    assert !is_upgrade("1.2.10", "1.2.3")
+    assert !is_upgrade("1.3.0-beta.2", "1.2.3")
+    assert !is_upgrade("1.3.0+local", "1.2.3")
+    assert parse_semver("01.2.3") is .None
+}
+
+test "published manifest signature verifies with the embedded key" {
+    let data = "{\n  \"version\": \"0.1.0\",\n  \"sha256\": {\n    \"fix-my-embed.exe\": \"e3aec8752c2d4b8865af50af415825e3362420fea3d7cbe8984da503a4254c2e\",\n    \"fix-my-embed-linux-x86_64.AppImage\": \"93a2e4685637f4cfc192428439b6c3a930dba336c4e0d33ecf5eb4a90710a6c8\",\n    \"fix-my-embed-linux-x86_64.bin\": \"d12dd9555f30f2f2d6bd437e5d1fbf938601e80c1175f42ef91ba44037f51243\",\n    \"fix-my-embed_0.1.0_amd64.deb\": \"c8a064a7fda51ed2bbf4c17f26c7103b8fc05e07db3769dfd1bbc7a8ec9cfb8e\",\n    \"fix-my-embed-0.1.0-1-x86_64.pkg.tar.zst\": \"2a348cd485839bfb3d1083016cba196b6bdc7a23f9577ddfbfb401f861518820\"\n  }\n}\n"
+    let sig = "untrusted comment: signature from minisign secret key\nRUS3dD8BUK6CeZMULIwVdB8/AM/bDeJx8OXVFFUgiaUwDF1EsNli8tz5TQoJcnndpZts3I5Vc2fEolS98VDiOW/64QcdcV82OQU=\ntrusted comment: timestamp:1797961735\tfile:updates.json\thashed\nL5moYeV6N9DiWDCjQhGm+xgBc87yqZytgF/vW7dVrf/FSW4lYX5DrzYWwNZNi7DWSzGV18LBkdgRe1SmbJ48AA==\n"
+    let bytes = std.bytes.of_str(data)
+    assert verify_manifest(PUBLIC_KEY, bytes.view_of(), sig)
+    assert offer_for(TargetKind.Binary, PUBLIC_KEY, bytes.view_of(), sig, "0.0.9") is .Some(o) && o.version == "0.1.0"
+    assert offer_for(TargetKind.Binary, PUBLIC_KEY, bytes.view_of(), sig, "0.1.0") is .None
+    let tampered = std.bytes.of_str(data + " ")
+    assert !verify_manifest(PUBLIC_KEY, tampered.view_of(), sig)
+}

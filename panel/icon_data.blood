@@ -1,0 +1,8 @@
+namespace panel
+
+const APP_SVG_B64: str = "PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCA1MTIgNTEyIiB3aWR0aD0iNTEyIiBoZWlnaHQ9IjUxMiI+CiAgPGRlZnM+CiAgICA8bGluZWFyR3JhZGllbnQgaWQ9InRpbGUiIHgxPSIwIiB5MT0iMCIgeDI9IjAiIHkyPSIxIj4KICAgICAgPHN0b3Agb2Zmc2V0PSIwIiBzdG9wLWNvbG9yPSIjMWMxYzFjIi8+CiAgICAgIDxzdG9wIG9mZnNldD0iMSIgc3RvcC1jb2xvcj0iIzBiMGIwYiIvPgogICAgPC9saW5lYXJHcmFkaWVudD4KICA8L2RlZnM+CiAgPHJlY3QgeD0iMTYiIHk9IjE2IiB3aWR0aD0iNDgwIiBoZWlnaHQ9IjQ4MCIgcng9IjExMiIgZmlsbD0idXJsKCN0aWxlKSIgc3Ryb2tlPSIjMzAzMDMwIiBzdHJva2Utd2lkdGg9IjgiLz4KICA8ZyB0cmFuc2Zvcm09InRyYW5zbGF0ZSg4OCA4OCkgc2NhbGUoMTQpIiBmaWxsPSIjZmZmZmZmIj4KICAgIDxwYXRoIGQ9Ik0xIDFoMTlsLTUgNUg2djlsLTUgNVoiLz4KICAgIDxwYXRoIG9wYWNpdHk9Ii42MiIgZD0iTTIzIDIzSDRsNS01aDlWOWw1LTVaIi8+CiAgPC9nPgo8L3N2Zz4K"
+
+fn app_svg_bytes() -> Vec<u8> {
+    let bytes = std.bytes.of_str(APP_SVG_B64)
+    try { std.enc.base64_decode_vec(bytes.view_of(), .Standard)? } catch { _ => Vec.new() }
+}

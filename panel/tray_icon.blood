@@ -1,0 +1,142 @@
+namespace panel
+
+const TRAY_SIZE: u64 = 40u64
+const TRAY_PIXELS: u64 = 1600u64
+const PULSE_FRAMES: u64 = 24u64
+const PAUSED_DIM: f32 = 0.42
+const MARK_SPAN: f32 = 27.0
+const VIEW_SPAN: f32 = 24.0
+const SUPERSAMPLE: u64 = 4u64
+
+const TRAYP1: [f32; 12] = [1.0, 1.0, 20.0, 1.0, 15.0, 6.0, 6.0, 6.0, 6.0, 15.0, 1.0, 20.0]
+const TRAYP2: [f32; 12] = [23.0, 23.0, 4.0, 23.0, 9.0, 18.0, 18.0, 18.0, 18.0, 9.0, 23.0, 4.0]
+
+fn poly_inside(x: f32, y: f32, poly: [f32; 12]) -> bool {
+    let hit = false
+    let j: u64 = 5u64
+    let i: u64 = 0u64
+    while i < 6u64 {
+        let xi = poly[i * 2u64]
+        let yi = poly[i * 2u64 + 1u64]
+        let xj = poly[j * 2u64]
+        let yj = poly[j * 2u64 + 1u64]
+        if (yi > y) != (yj > y) && x < (xj - xi) * (y - yi) / (yj - yi) + xi {
+            hit = !hit
+        }
+        j = i
+        i += 1u64
+    }
+    hit
+}
+
+fn sd_rounded_square(px: f32, py: f32, half: f32, radius: f32) -> f32 {
+    let qx = std.f32.abs(px) - (half - radius)
+    let qy = std.f32.abs(py) - (half - radius)
+    let ox = std.f32.max(0.0, qx)
+    let oy = std.f32.max(0.0, qy)
+    let outside = std.f32.sqrt(ox * ox + oy * oy)
+    outside + std.f32.min(std.f32.max(qx, qy), 0.0) - radius
+}
+
+fn render_pixels_dimmed(glyph_scale: f32, ring_scale: f32, ring_alpha: f32, dim: f32) -> Vec<u8> {
+    let d = if dim < 0.0 { 0.0 } else if dim > 1.0 { 1.0 } else { dim }
+    let size = TRAY_SIZE
+    let half = size.to_f32() * 0.5
+    let unit = MARK_SPAN / VIEW_SPAN
+    let gs = std.f32.max(glyph_scale, 0.1)
+    let px: Vec<u8> = []
+    let i: u64 = 0u64
+    while i < TRAY_PIXELS * 4u64 {
+        px.push(0u8)
+        i += 1u64
+    }
+    let inv = 1.0 / SUPERSAMPLE.to_f32()
+    let inv2 = inv * inv
+    let ra = if ring_alpha < 0.0 { 0.0 } else if ring_alpha > 1.0 { 1.0 } else { ring_alpha }
+    let y: u64 = 0u64
+    while y < size {
+        let x: u64 = 0u64
+        while x < size {
+            let cov1 = 0.0
+            let cov2 = 0.0
+            let ring = 0.0
+            let sy: u64 = 0u64
+            while sy < SUPERSAMPLE {
+                let sx: u64 = 0u64
+                while sx < SUPERSAMPLE {
+                    let fx = x.to_f32() + (sx.to_f32() + 0.5) * inv
+                    let fy = y.to_f32() + (sy.to_f32() + 0.5) * inv
+                    let ux = 12.0 + (fx - half) / (unit * gs)
+                    let uy = 12.0 + (fy - half) / (unit * gs)
+                    if poly_inside(ux, uy, TRAYP1) { cov1 = cov1 + inv2 }
+                    if poly_inside(ux, uy, TRAYP2) { cov2 = cov2 + inv2 }
+                    if ra > 0.0 {
+                        let box_half = (MARK_SPAN * 0.5) * ring_scale
+                        let dist = sd_rounded_square(fx - half, fy - half, box_half, box_half * 0.24)
+                        if std.f32.abs(dist) <= 0.9 { ring = ring + inv2 }
+                    }
+                    sx += 1u64
+                }
+                sy += 1u64
+            }
+            let mark = cov1 + (1.0 - cov1) * cov2 * 0.62
+            let a = mark + (1.0 - mark) * ring * ra
+            let ac = if a < 0.0 { 0.0 } else if a > 1.0 { 1.0 } else { a }
+            let alpha = std.f32.round(ac * d * 255.0).to_u8()
+            if alpha > 0u8 {
+                let idx = (y * size + x) * 4u64
+                px[idx] = 255u8
+                px[idx + 1u64] = 255u8
+                px[idx + 2u64] = 255u8
+                px[idx + 3u64] = alpha
+            }
+            x += 1u64
+        }
+        y += 1u64
+    }
+    move px
+}
+
+pub fn tray_base() -> Vec<u8> { render_pixels_dimmed(1.0, 0.0, 0.0, 1.0) }
+
+pub fn tray_paused() -> Vec<u8> { render_pixels_dimmed(1.0, 0.0, 0.0, PAUSED_DIM) }
+
+fn ease_out(k: f32) -> f32 {
+    let a = 1.0 - k
+    1.0 - a * a * a
+}
+
+fn ease_in_out(k: f32) -> f32 {
+    if k < 0.5 {
+        let a = 2.0 * k
+        0.5 * a * a * a
+    } else {
+        let a = -2.0 * k + 2.0
+        1.0 - (a * a * a) * 0.5
+    }
+}
+
+pub fn tray_pulse_frame(index: u64) -> Vec<u8> {
+    let idx = if index >= PULSE_FRAMES { PULSE_FRAMES - 1u64 } else { index }
+    let k = idx.to_f32() / (PULSE_FRAMES - 1u64).to_f32()
+    let glyph = if k < 0.35 {
+        1.0 + 0.14 * ease_out(k / 0.35)
+    } else {
+        1.14 - 0.14 * ease_in_out((k - 0.35) / 0.65)
+    }
+    let rk = if k / 0.78 > 1.0 { 1.0 } else { k / 0.78 }
+    let ring_scale = 0.88 + 0.40 * ease_out(rk)
+    let ring_alpha = 0.85 * (1.0 - rk)
+    render_pixels_dimmed(glyph, ring_scale, ring_alpha, 1.0)
+}
+
+pub fn tray_pulse_index(fraction: f64) -> u64 {
+    let k = if fraction < 0.0 { 0.0 } else if fraction > 1.0 { 1.0 } else { fraction }
+    std.f64.round(k * (PULSE_FRAMES - 1u64).to_f64()).to_u64()
+}
+
+test "tray resting icon keeps corners clear" {
+    let px = tray_base()
+    assert px.len() == 6400u64
+    assert px[3u64] == 0u8
+}
