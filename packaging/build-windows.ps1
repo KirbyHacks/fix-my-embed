@@ -12,6 +12,70 @@ $BloodSrc = (Resolve-Path $BloodSrc).Path
 New-Item -ItemType Directory -Force -Path $OutDir | Out-Null
 $OutDir = (Resolve-Path $OutDir).Path
 
+Add-Type @'
+using System;
+using System.Runtime.InteropServices;
+public static class PeIcon {
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    public static extern IntPtr BeginUpdateResourceW(string file, bool deleteExisting);
+    [DllImport("kernel32.dll", SetLastError = true)]
+    public static extern bool UpdateResourceW(IntPtr update, IntPtr type, IntPtr name, ushort lang, byte[] data, uint size);
+    [DllImport("kernel32.dll", SetLastError = true)]
+    public static extern bool EndUpdateResourceW(IntPtr update, bool discard);
+}
+'@
+
+function Add-PeIcon([string]$Exe, [string]$Ico) {
+    $bytes = [IO.File]::ReadAllBytes($Ico)
+    if ($bytes.Length -lt 6 -or [BitConverter]::ToUInt16($bytes, 0) -ne 0 -or [BitConverter]::ToUInt16($bytes, 2) -ne 1) {
+        throw "invalid icon file: $Ico"
+    }
+    $count = [BitConverter]::ToUInt16($bytes, 4)
+    if ($count -eq 0 -or $bytes.Length -lt 6 + 16 * $count) { throw "invalid icon directory: $Ico" }
+    $images = @()
+    for ($i = 0; $i -lt $count; $i++) {
+        $o = 6 + $i * 16
+        $size = [BitConverter]::ToUInt32($bytes, $o + 8)
+        $off = [BitConverter]::ToUInt32($bytes, $o + 12)
+        if ($size -eq 0 -or $off + $size -gt $bytes.Length) { throw "invalid icon image $i in $Ico" }
+        $data = New-Object byte[] $size
+        [Array]::Copy($bytes, $off, $data, 0, $size)
+        $images += ,@($bytes[$o], $bytes[$o + 1], $bytes[$o + 2], $bytes[$o + 3], $bytes[$o + 4], $bytes[$o + 5], $size, $data)
+    }
+    $group = New-Object byte[] (6 + 14 * $count)
+    [BitConverter]::GetBytes([uint16]1).CopyTo($group, 2)
+    [BitConverter]::GetBytes([uint16]$count).CopyTo($group, 4)
+    for ($i = 0; $i -lt $count; $i++) {
+        $g = 6 + $i * 14
+        $img = $images[$i]
+        $group[$g] = $img[0]; $group[$g + 1] = $img[1]; $group[$g + 2] = $img[2]; $group[$g + 3] = $img[3]
+        [BitConverter]::GetBytes([uint16]$img[4]).CopyTo($group, $g + 4)
+        [BitConverter]::GetBytes([uint16]$img[5]).CopyTo($group, $g + 6)
+        [BitConverter]::GetBytes([uint32]$img[6]).CopyTo($group, $g + 8)
+        [BitConverter]::GetBytes([uint16]($i + 1)).CopyTo($group, $g + 12)
+    }
+    $h = [PeIcon]::BeginUpdateResourceW($Exe, $false)
+    if ($h -eq [IntPtr]::Zero) { throw "BeginUpdateResource failed: $([Runtime.InteropServices.Marshal]::GetLastWin32Error())" }
+    try {
+        for ($i = 0; $i -lt $count; $i++) {
+            $img = $images[$i]
+            if (-not [PeIcon]::UpdateResourceW($h, [IntPtr]3, [IntPtr]($i + 1), 1033, $img[7], [uint32]$img[6])) {
+                throw "UpdateResource RT_ICON failed: $([Runtime.InteropServices.Marshal]::GetLastWin32Error())"
+            }
+        }
+        if (-not [PeIcon]::UpdateResourceW($h, [IntPtr]14, [IntPtr]1, 1033, $group, [uint32]$group.Length)) {
+            throw "UpdateResource RT_GROUP_ICON failed: $([Runtime.InteropServices.Marshal]::GetLastWin32Error())"
+        }
+        if (-not [PeIcon]::EndUpdateResourceW($h, $false)) {
+            $h = [IntPtr]::Zero
+            throw "EndUpdateResource failed: $([Runtime.InteropServices.Marshal]::GetLastWin32Error())"
+        }
+        $h = [IntPtr]::Zero
+    } finally {
+        if ($h -ne [IntPtr]::Zero) { [PeIcon]::EndUpdateResourceW($h, $true) | Out-Null }
+    }
+}
+
 $fme = Join-Path $BloodSrc "pkg\fme"
 $panel = Join-Path $BloodSrc "pkg\panel"
 $platform = Join-Path $BloodSrc "pkg\platform"
@@ -43,6 +107,7 @@ Set-Location $BloodSrc
 $app = Join-Path $OutDir "fix-my-embed.exe"
 & blood build panel.main -o $app
 if ($LASTEXITCODE -ne 0) { throw "blood build failed" }
+Add-PeIcon $app (Join-Path $repo "assets\icon.ico")
 
 $setup = Join-Path $OutDir "fix-my-embed-windows-x86_64-setup.exe"
 Copy-Item $app $setup -Force
