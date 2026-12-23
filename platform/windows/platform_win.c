@@ -350,6 +350,10 @@ int32_t fme_plat_activate_window(void) {
     return 1;
 }
 
+int32_t fme_plat_prefer_software(void) {
+    return SetEnvironmentVariableA("BLOOD_UI_FORCE_WARP", "1") ? 1 : 0;
+}
+
 int32_t fme_plat_request_quit(void) {
     HWND h = FindWindowW(L"FmeTrayWindow", NULL);
     if (!h) return 1;

@@ -1168,6 +1168,7 @@ fn poll_clipboard(mut r: ui.app.Runner<ui.app.Main, Msg>, mut s: State) needs { 
 }
 
 fn run_app(force_show: bool) -> u8 needs { ui.WindowHost, platform.Platform, std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Process } {
+    platform.prefer_software()
     let r = ui.app.Runner.open<ui.app.Main, Msg>()
     defer r.close()
     let s = State {}

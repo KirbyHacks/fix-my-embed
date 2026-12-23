@@ -674,4 +674,6 @@ int32_t fme_plat_has_overlay(void) { return 0; }
 
 int32_t fme_plat_request_quit(void) { return 0; }
 
+int32_t fme_plat_prefer_software(void) { return 1; }
+
 int32_t fme_plat_overlay_extract(const uint8_t *target, size_t tn) { (void)target; (void)tn; return 0; }
