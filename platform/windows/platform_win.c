@@ -22,6 +22,11 @@
 #define FME_WM_SHOW (WM_APP + 12)
 #define FME_MENU_OPEN 101
 #define FME_MENU_QUIT 102
+#define FME_EVENT_TOGGLE 1
+#define FME_EVENT_SHOW 2
+#define FME_EVENT_QUIT 3
+#define FME_TRAY_CLASS L"FmeTrayWindow"
+#define FME_TRAY_TITLE L"fix my embed"
 
 static HWND g_hwnd;
 static NOTIFYICONDATAW g_nid;
@@ -52,18 +57,14 @@ static int pop_event(void) {
 
 static int to_wide(const uint8_t *s, size_t n, wchar_t *out, int cap) {
     if (!out || cap <= 0) return 0;
-    if (!s || n == 0) { out[0] = 0; return 0; }
+    if (!s || n == 0) {
+        out[0] = 0;
+        return 0;
+    }
     int w = MultiByteToWideChar(CP_UTF8, 0, (const char *)s, (int)n, out, cap - 1);
     if (w < 0) w = 0;
     out[w] = 0;
     return w;
-}
-
-static void utf8_to_str(const uint8_t *s, size_t n, char *out, size_t cap) {
-    if (cap == 0) return;
-    size_t k = n < cap - 1 ? n : cap - 1;
-    if (k > 0 && s) memcpy(out, s, k);
-    out[k] = 0;
 }
 
 static void show_tray_menu(HWND hwnd) {
@@ -78,20 +79,23 @@ static void show_tray_menu(HWND hwnd) {
     UINT cmd = TrackPopupMenu(menu, TPM_RIGHTBUTTON | TPM_RETURNCMD | TPM_NONOTIFY, pt.x, pt.y, 0, hwnd, NULL);
     DestroyMenu(menu);
     PostMessageW(hwnd, WM_NULL, 0, 0);
-    if (cmd == FME_MENU_OPEN) push_event(2);
-    else if (cmd == FME_MENU_QUIT) push_event(3);
+    if (cmd == FME_MENU_OPEN) push_event(FME_EVENT_SHOW);
+    else if (cmd == FME_MENU_QUIT) push_event(FME_EVENT_QUIT);
+}
+
+static int add_tray_icon(void) {
+    if (!g_icon_ok || !g_nid.hIcon) return 0;
+    g_added = 0;
+    if (!Shell_NotifyIconW(NIM_ADD, &g_nid)) return 0;
+    g_nid.uVersion = NOTIFYICON_VERSION_4;
+    Shell_NotifyIconW(NIM_SETVERSION, &g_nid);
+    g_added = 1;
+    return 1;
 }
 
 static LRESULT CALLBACK tray_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     if (g_taskbar_created && msg == g_taskbar_created) {
-        if (g_icon_ok && g_nid.hIcon) {
-            g_added = 0;
-            if (Shell_NotifyIconW(NIM_ADD, &g_nid)) {
-                g_nid.uVersion = NOTIFYICON_VERSION_4;
-                Shell_NotifyIconW(NIM_SETVERSION, &g_nid);
-                g_added = 1;
-            }
-        }
+        add_tray_icon();
         return 0;
     }
     if (msg == FME_WM_TRAY) {
@@ -102,7 +106,7 @@ static LRESULT CALLBACK tray_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             // Shell proxies may send both the legacy button-up and v4 select for one click.
             if (g_last_left_click_ms == 0u || (DWORD)(mt - g_last_left_click_ms) >= 100u) {
                 g_last_left_click_ms = mt;
-                push_event(1);
+                push_event(FME_EVENT_TOGGLE);
             }
         } else if (ev == WM_CONTEXTMENU || ev == WM_RBUTTONUP) {
             if (g_last_right_click_ms == 0u || (DWORD)(mt - g_last_right_click_ms) >= 100u) {
@@ -112,11 +116,14 @@ static LRESULT CALLBACK tray_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         }
         return 0;
     }
-    if (msg == FME_WM_SHOW) { push_event(2); return 0; }
+    if (msg == FME_WM_SHOW) {
+        push_event(FME_EVENT_SHOW);
+        return 0;
+    }
     if (msg == WM_COMMAND) {
         int id = (int)LOWORD(wp);
-        if (id == FME_MENU_OPEN) push_event(2);
-        else if (id == FME_MENU_QUIT) push_event(3);
+        if (id == FME_MENU_OPEN) push_event(FME_EVENT_SHOW);
+        else if (id == FME_MENU_QUIT) push_event(FME_EVENT_QUIT);
         return 0;
     }
     return DefWindowProcW(hwnd, msg, wp, lp);
@@ -131,11 +138,11 @@ int32_t fme_plat_tray_init(void) {
         wc.cbSize = sizeof(wc);
         wc.lpfnWndProc = tray_proc;
         wc.hInstance = hi;
-        wc.lpszClassName = L"FmeTrayWindow";
+        wc.lpszClassName = FME_TRAY_CLASS;
         g_class = RegisterClassExW(&wc);
         if (!g_class) return 0;
     }
-    g_hwnd = CreateWindowExW(0, L"FmeTrayWindow", L"fix my embed", WS_OVERLAPPED, 0, 0, 0, 0, NULL, NULL, hi, NULL);
+    g_hwnd = CreateWindowExW(0, FME_TRAY_CLASS, FME_TRAY_TITLE, WS_OVERLAPPED, 0, 0, 0, 0, NULL, NULL, hi, NULL);
     if (!g_hwnd) return 0;
     g_taskbar_created = RegisterWindowMessageW(L"TaskbarCreated");
     g_qhead = g_qtail = 0;
@@ -145,7 +152,10 @@ int32_t fme_plat_tray_init(void) {
 }
 
 int32_t fme_plat_tray_set_icon(const uint8_t *rgba, size_t rgba_len, uint32_t w, uint32_t h) {
-    if (!g_hwnd || !rgba || w == 0 || h == 0 || rgba_len < (size_t)w * (size_t)h * 4) return 0;
+    if (!g_hwnd || !rgba || w == 0 || h == 0) return 0;
+    if ((size_t)w > SIZE_MAX / (size_t)h / 4u) return 0;
+    if (rgba_len < (size_t)w * (size_t)h * 4) return 0;
+
     BITMAPINFO bmi;
     memset(&bmi, 0, sizeof(bmi));
     bmi.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
@@ -156,10 +166,17 @@ int32_t fme_plat_tray_set_icon(const uint8_t *rgba, size_t rgba_len, uint32_t w,
     bmi.bmiHeader.biCompression = BI_RGB;
     void *bits = NULL;
     HBITMAP color = CreateDIBSection(NULL, &bmi, DIB_RGB_COLORS, &bits, NULL, 0);
-    if (!color || !bits) { if (color) DeleteObject(color); return 0; }
+    if (!color || !bits) {
+        if (color) DeleteObject(color);
+        return 0;
+    }
     uint8_t *dst = (uint8_t *)bits;
-    for (size_t i = 0; i < (size_t)w * (size_t)h; i++) {
-        uint32_t r = rgba[i * 4 + 0], g = rgba[i * 4 + 1], b = rgba[i * 4 + 2], a = rgba[i * 4 + 3];
+    size_t pixels = (size_t)w * (size_t)h;
+    for (size_t i = 0; i < pixels; i++) {
+        uint32_t r = rgba[i * 4 + 0];
+        uint32_t g = rgba[i * 4 + 1];
+        uint32_t b = rgba[i * 4 + 2];
+        uint32_t a = rgba[i * 4 + 3];
         // Premultiplied BGRA for CreateIconIndirect.
         dst[i * 4 + 0] = (uint8_t)(b * a / 255u);
         dst[i * 4 + 1] = (uint8_t)(g * a / 255u);
@@ -169,9 +186,16 @@ int32_t fme_plat_tray_set_icon(const uint8_t *rgba, size_t rgba_len, uint32_t w,
     size_t mask_stride = (((size_t)w + 15u) / 16u) * 2u;
     size_t mask_len = mask_stride * (size_t)h;
     uint8_t *mask_bits = (uint8_t *)calloc(1, mask_len ? mask_len : 1);
+    if (!mask_bits) {
+        DeleteObject(color);
+        return 0;
+    }
     HBITMAP mask = CreateBitmap((int)w, (int)h, 1, 1, mask_bits);
     free(mask_bits);
-    if (!mask) { DeleteObject(color); return 0; }
+    if (!mask) {
+        DeleteObject(color);
+        return 0;
+    }
     ICONINFO ii;
     memset(&ii, 0, sizeof(ii));
     ii.fIcon = TRUE;
@@ -181,9 +205,10 @@ int32_t fme_plat_tray_set_icon(const uint8_t *rgba, size_t rgba_len, uint32_t w,
     DeleteObject(color);
     DeleteObject(mask);
     if (!icon) return 0;
+
     HICON old = g_icon;
-    g_icon = icon;
-    g_icon_ok = 1;
+    int was_added = g_added;
+
     memset(&g_nid, 0, sizeof(g_nid));
     g_nid.cbSize = sizeof(g_nid);
     g_nid.hWnd = g_hwnd;
@@ -191,15 +216,35 @@ int32_t fme_plat_tray_set_icon(const uint8_t *rgba, size_t rgba_len, uint32_t w,
     g_nid.uFlags = NIF_MESSAGE | NIF_ICON | NIF_TIP | NIF_SHOWTIP;
     g_nid.uCallbackMessage = FME_WM_TRAY;
     g_nid.hIcon = icon;
-    wcscpy(g_nid.szTip, L"fix my embed");
-    if (!g_added) {
-        if (!Shell_NotifyIconW(NIM_ADD, &g_nid)) { g_icon = NULL; DestroyIcon(icon); if (old) DestroyIcon(old); return 0; }
+    wcscpy(g_nid.szTip, FME_TRAY_TITLE);
+
+    if (!was_added) {
+        if (!Shell_NotifyIconW(NIM_ADD, &g_nid)) {
+            memset(&g_nid, 0, sizeof(g_nid));
+            g_icon_ok = 0;
+            DestroyIcon(icon);
+            return 0;
+        }
         g_nid.uVersion = NOTIFYICON_VERSION_4;
         Shell_NotifyIconW(NIM_SETVERSION, &g_nid);
         g_added = 1;
     } else {
-        if (!Shell_NotifyIconW(NIM_MODIFY, &g_nid)) { g_icon = old; DestroyIcon(icon); return 0; }
+        if (!Shell_NotifyIconW(NIM_MODIFY, &g_nid)) {
+            // Restore the previous live icon so the tray entry never references a destroyed handle.
+            memset(&g_nid, 0, sizeof(g_nid));
+            g_nid.cbSize = sizeof(g_nid);
+            g_nid.hWnd = g_hwnd;
+            g_nid.uID = 1;
+            g_nid.uFlags = NIF_MESSAGE | NIF_ICON | NIF_TIP | NIF_SHOWTIP;
+            g_nid.uCallbackMessage = FME_WM_TRAY;
+            g_nid.hIcon = old;
+            wcscpy(g_nid.szTip, FME_TRAY_TITLE);
+            DestroyIcon(icon);
+            return 0;
+        }
     }
+    g_icon = icon;
+    g_icon_ok = 1;
     if (old) DestroyIcon(old);
     return 1;
 }
@@ -208,7 +253,7 @@ int32_t fme_plat_tray_set_tooltip(const uint8_t *text, size_t n) {
     if (!g_hwnd || !g_added) return 0;
     wchar_t w[128];
     to_wide(text, n, w, 128);
-    if (!w[0]) wcscpy(w, L"fix my embed");
+    if (!w[0]) wcscpy(w, FME_TRAY_TITLE);
     wcscpy(g_nid.szTip, w);
     return Shell_NotifyIconW(NIM_MODIFY, &g_nid) ? 1 : 0;
 }
@@ -224,9 +269,19 @@ int32_t fme_plat_tray_poll(void) {
 }
 
 void fme_plat_tray_destroy(void) {
-    if (g_added && g_hwnd) { Shell_NotifyIconW(NIM_DELETE, &g_nid); g_added = 0; }
-    if (g_hwnd) { DestroyWindow(g_hwnd); g_hwnd = NULL; }
-    if (g_icon) { DestroyIcon(g_icon); g_icon = NULL; }
+    if (g_added && g_hwnd) {
+        Shell_NotifyIconW(NIM_DELETE, &g_nid);
+        g_added = 0;
+    }
+    if (g_hwnd) {
+        DestroyWindow(g_hwnd);
+        g_hwnd = NULL;
+    }
+    if (g_icon) {
+        DestroyIcon(g_icon);
+        g_icon = NULL;
+    }
+    memset(&g_nid, 0, sizeof(g_nid));
     g_icon_ok = 0;
 }
 
@@ -237,7 +292,7 @@ int32_t fme_plat_single_instance(void) {
         if (GetLastError() != ERROR_ALREADY_EXISTS) return 1;
     }
     for (int i = 0; i < 40; i++) {
-        HWND h = FindWindowW(L"FmeTrayWindow", NULL);
+        HWND h = FindWindowW(FME_TRAY_CLASS, NULL);
         if (h) {
             PostMessageW(h, FME_WM_SHOW, 0, 0);
             CloseHandle(g_mutex);
@@ -282,7 +337,10 @@ int32_t fme_plat_create_shortcut(const uint8_t *lnk, size_t ln, const uint8_t *t
     int uninit = SUCCEEDED(hr);
     IShellLinkW *sl = NULL;
     hr = CoCreateInstance(&k_clsid_shelllink, NULL, CLSCTX_INPROC_SERVER, &k_iid_shelllinkw, (void **)&sl);
-    if (FAILED(hr) || !sl) { if (uninit) CoUninitialize(); return 0; }
+    if (FAILED(hr) || !sl) {
+        if (uninit) CoUninitialize();
+        return 0;
+    }
     sl->lpVtbl->SetPath(sl, wt);
     sl->lpVtbl->SetArguments(sl, wa);
     if (wc[0]) sl->lpVtbl->SetWorkingDirectory(sl, wc);
@@ -334,7 +392,11 @@ int32_t fme_plat_replace_file(const uint8_t *new_path, size_t nn, const uint8_t 
     return 1;
 }
 
-int32_t fme_plat_chmod_exec(const uint8_t *path, size_t n) { (void)path; (void)n; return 1; }
+int32_t fme_plat_chmod_exec(const uint8_t *path, size_t n) {
+    (void)path;
+    (void)n;
+    return 1;
+}
 
 int32_t fme_plat_wait_pid(uint32_t pid, uint32_t timeout_ms) {
     if (pid == 0) return 1;
@@ -352,7 +414,7 @@ void fme_plat_delete_later(const uint8_t *path, size_t n) {
 }
 
 int32_t fme_plat_activate_window(void) {
-    HWND h = FindWindowW(L"BloodUiWindowClass", L"fix my embed");
+    HWND h = FindWindowW(L"BloodUiWindowClass", FME_TRAY_TITLE);
     if (!h) return 0;
     if (IsIconic(h)) ShowWindow(h, SW_RESTORE);
     ShowWindow(h, SW_SHOW);
@@ -368,7 +430,7 @@ int32_t fme_plat_prefer_software(void) {
 }
 
 int32_t fme_plat_request_quit(void) {
-    HWND h = FindWindowW(L"FmeTrayWindow", NULL);
+    HWND h = FindWindowW(FME_TRAY_CLASS, NULL);
     if (!h) return 1;
     PostMessageW(h, WM_COMMAND, FME_MENU_QUIT, 0);
     for (int i = 0; i < 100; i++) {
@@ -378,24 +440,33 @@ int32_t fme_plat_request_quit(void) {
     return 0;
 }
 
+static int read_setup_trailer(HANDLE src, LARGE_INTEGER fsize, uint64_t *payload_len) {
+    if (fsize.QuadPart < 16) return 0;
+    LARGE_INTEGER pos;
+    pos.QuadPart = fsize.QuadPart - 16;
+    if (!SetFilePointerEx(src, pos, NULL, FILE_BEGIN)) return -1;
+    uint8_t trailer[16];
+    DWORD got = 0;
+    if (!ReadFile(src, trailer, 16, &got, NULL) || got != 16) return -1;
+    if (memcmp(trailer, "FMESETUP", 8) != 0) return 0;
+    uint64_t len = 0;
+    for (int i = 0; i < 8; i++) len |= ((uint64_t)trailer[8 + i]) << (8 * i);
+    if (len == 0 || len > (uint64_t)fsize.QuadPart - 16) return -1;
+    *payload_len = len;
+    return 1;
+}
+
 int32_t fme_plat_has_overlay(void) {
     wchar_t self[2048];
     if (!GetModuleFileNameW(NULL, self, 2048)) return 0;
     HANDLE src = CreateFileW(self, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, NULL, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
     if (src == INVALID_HANDLE_VALUE) return 0;
     LARGE_INTEGER fsize;
-    if (!GetFileSizeEx(src, &fsize) || fsize.QuadPart < 16) { CloseHandle(src); return 0; }
-    LARGE_INTEGER pos;
-    pos.QuadPart = fsize.QuadPart - 16;
-    uint8_t trailer[16];
-    DWORD got = 0;
-    int ok = SetFilePointerEx(src, pos, NULL, FILE_BEGIN) && ReadFile(src, trailer, 16, &got, NULL) && got == 16 && memcmp(trailer, "FMESETUP", 8) == 0;
-    CloseHandle(src);
-    if (!ok) return 0;
     uint64_t payload_len = 0;
-    for (int i = 0; i < 8; i++) payload_len |= ((uint64_t)trailer[8 + i]) << (8 * i);
-    if (payload_len == 0 || payload_len > (uint64_t)fsize.QuadPart - 16) return 0;
-    return 1;
+    int ok = 0;
+    if (GetFileSizeEx(src, &fsize)) ok = read_setup_trailer(src, fsize, &payload_len) == 1;
+    CloseHandle(src);
+    return ok;
 }
 
 int32_t fme_plat_overlay_extract(const uint8_t *target, size_t tn) {
@@ -406,38 +477,61 @@ int32_t fme_plat_overlay_extract(const uint8_t *target, size_t tn) {
     HANDLE src = CreateFileW(self, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, NULL, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
     if (src == INVALID_HANDLE_VALUE) return 2;
     LARGE_INTEGER fsize;
-    if (!GetFileSizeEx(src, &fsize) || fsize.QuadPart < 16) { CloseHandle(src); return 0; }
-    LARGE_INTEGER pos;
-    pos.QuadPart = fsize.QuadPart - 16;
-    if (!SetFilePointerEx(src, pos, NULL, FILE_BEGIN)) { CloseHandle(src); return 2; }
-    uint8_t trailer[16];
-    DWORD got = 0;
-    if (!ReadFile(src, trailer, 16, &got, NULL) || got != 16) { CloseHandle(src); return 2; }
-    if (memcmp(trailer, "FMESETUP", 8) != 0) { CloseHandle(src); return 0; }
+    if (!GetFileSizeEx(src, &fsize) || fsize.QuadPart < 16) {
+        CloseHandle(src);
+        return 0;
+    }
     uint64_t payload_len = 0;
-    for (int i = 0; i < 8; i++) payload_len |= ((uint64_t)trailer[8 + i]) << (8 * i);
-    if (payload_len == 0 || payload_len > (uint64_t)fsize.QuadPart - 16) { CloseHandle(src); return 2; }
+    int tr = read_setup_trailer(src, fsize, &payload_len);
+    if (tr == 0) {
+        CloseHandle(src);
+        return 0;
+    }
+    if (tr < 0) {
+        CloseHandle(src);
+        return 2;
+    }
     LARGE_INTEGER start;
     start.QuadPart = fsize.QuadPart - 16 - (LONG64)payload_len;
-    if (!SetFilePointerEx(src, start, NULL, FILE_BEGIN)) { CloseHandle(src); return 2; }
+    if (!SetFilePointerEx(src, start, NULL, FILE_BEGIN)) {
+        CloseHandle(src);
+        return 2;
+    }
     HANDLE dst = CreateFileW(wt, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
-    if (dst == INVALID_HANDLE_VALUE) { CloseHandle(src); return 2; }
+    if (dst == INVALID_HANDLE_VALUE) {
+        CloseHandle(src);
+        return 2;
+    }
     uint8_t *buf = (uint8_t *)malloc(65536);
-    if (!buf) { CloseHandle(dst); DeleteFileW(wt); CloseHandle(src); return 2; }
+    if (!buf) {
+        CloseHandle(dst);
+        DeleteFileW(wt);
+        CloseHandle(src);
+        return 2;
+    }
     uint64_t left = payload_len;
     int ok = 1;
     while (left > 0) {
         DWORD want = left > 65536 ? 65536 : (DWORD)left;
         DWORD n = 0;
-        if (!ReadFile(src, buf, want, &n, NULL) || n == 0) { ok = 0; break; }
+        if (!ReadFile(src, buf, want, &n, NULL) || n == 0) {
+            ok = 0;
+            break;
+        }
         DWORD wrote = 0;
-        if (!WriteFile(dst, buf, n, &wrote, NULL) || wrote != n) { ok = 0; break; }
+        if (!WriteFile(dst, buf, n, &wrote, NULL) || wrote != n) {
+            ok = 0;
+            break;
+        }
         left -= n;
     }
     free(buf);
     CloseHandle(dst);
     CloseHandle(src);
-    if (!ok) { DeleteFileW(wt); return 2; }
+    if (!ok) {
+        DeleteFileW(wt);
+        return 2;
+    }
     return 1;
 }
 

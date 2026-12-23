@@ -61,42 +61,45 @@ fn ed_key(key: [u8; 32], msg: [u8], sig: [u8]) -> bool {
 
 // Minisign Ed25519 (legacy "Ed" or prehashed BLAKE2b "ED") with its global comment signature.
 pub fn verify_manifest(key_text: str, data: [u8], sig_text: str) -> bool {
-    let kl = key_text.split("\n")
-    if kl.len() < 2 { return false }
-    let kb = match decode_line(kl[1]) { .Some(v) => v, .None => return false }
-    if kb.len() != 42 { return false }
-    if kb.byte(0) != 69 { return false }
+    let key_lines = key_text.split("\n")
+    if key_lines.len() < 2 { return false }
+    let kb = match decode_line(key_lines[1]) { .Some(v) => v, .None => return false }
+    if kb.len() != 42 || kb.byte(0) != 69 { return false }
     let key_prehashed = kb.byte(1) == 68
     if kb.byte(1) != 100 && !key_prehashed { return false }
-    let sl = sig_text.split("\n")
-    if sl.len() < 4 { return false }
-    let sb = match decode_line(sl[1]) { .Some(v) => v, .None => return false }
-    if sb.len() != 74 { return false }
-    if sb.byte(0) != 69 { return false }
+
+    let sig_lines = sig_text.split("\n")
+    if sig_lines.len() < 4 { return false }
+    let sb = match decode_line(sig_lines[1]) { .Some(v) => v, .None => return false }
+    if sb.len() != 74 || sb.byte(0) != 69 { return false }
     let sig_prehashed = sb.byte(1) == 68
     if sb.byte(1) != 100 && !sig_prehashed { return false }
+
     let i: u64 = 0
     while i < 8 {
         if kb[i + 2] != sb[i + 2] { return false }
         i += 1
     }
-    let comment_line = trim_line(sl[2])
+
+    let comment_line = trim_line(sig_lines[2])
     if !comment_line.starts_with("trusted comment: ") { return false }
     let comment = comment_line[17..comment_line.len()]
-    let gb = match decode_line(sl[3]) { .Some(v) => v, .None => return false }
+    let gb = match decode_line(sig_lines[3]) { .Some(v) => v, .None => return false }
     if gb.len() != 64 { return false }
+
     let key: [u8; 32] = [0u8; 32]
+    let sig64: [u8; 64] = [0u8; 64]
     i = 0
     while i < 32 {
         key[i] = kb[i + 10]
         i += 1
     }
-    let sig64: [u8; 64] = [0u8; 64]
     i = 0
     while i < 64 {
         sig64[i] = sb[i + 10]
         i += 1
     }
+
     let signed_ok = if sig_prehashed || key_prehashed {
         let digest = std.crypto.blake2b_512(data)
         ed_key(key, digest, sig64)
@@ -104,6 +107,7 @@ pub fn verify_manifest(key_text: str, data: [u8], sig_text: str) -> bool {
         ed_key(key, data, sig64)
     }
     if !signed_ok { return false }
+
     let global: Vec<u8> = []
     i = 0
     while i < 64 {
@@ -132,8 +136,7 @@ fn parse_num(s: str) -> Option<u64> {
 }
 
 pub fn parse_semver(text: str) -> Option<Semver> {
-    let s = trim_line(text)
-    let parts = s.split(".")
+    let parts = trim_line(text).split(".")
     if parts.len() != 3 { return .None }
     let a = parse_num(parts[0])
     let b = parse_num(parts[1])
@@ -170,17 +173,34 @@ fn json_str_field(c: std.json.Cursor, name: str) -> Option<str> {
     Option<str>.Some { value: v }
 }
 
-pub fn parse_manifest(data: [u8], current: str, filename: str) -> Option<OfferInfo> {
+fn manifest_version(data: [u8], current: str) -> Option<str> {
     let check = std.json.Cursor.new(data)
     try { check.skip_value()? } catch { _ => return .None }
     if !check.at_end() { return .None }
     let root = std.json.Cursor.new(data)
     let version = match json_str_field(root, "version") { .Some(v) => trim_line(v), .None => return .None }
     if !is_upgrade(version, current) { return .None }
+    Option<str>.Some { value: version }
+}
+
+fn manifest_hash(data: [u8], filename: str) -> Option<str> {
+    let root = std.json.Cursor.new(data)
     let hashes = try { root.field("sha256")? } catch { _ => return .None }
     let hash = match json_str_field(hashes, filename) { .Some(v) => v, .None => return .None }
     if !valid_hash(hash) { return .None }
-    Option<OfferInfo>.Some { value: OfferInfo { version, file: filename.clone(), hash: lower_str(hash), kind: TargetKind.Binary, target: "" } }
+    Option<str>.Some { value: lower_str(hash) }
+}
+
+pub fn parse_manifest(data: [u8], current: str, filename: str) -> Option<OfferInfo> {
+    let version = match manifest_version(data, current) { .Some(v) => v, .None => return .None }
+    let hash = match manifest_hash(data, filename) { .Some(v) => v, .None => return .None }
+    Option<OfferInfo>.Some { value: OfferInfo {
+        version,
+        file: filename.clone(),
+        hash,
+        kind: TargetKind.Binary,
+        target: "",
+    } }
 }
 
 pub fn file_for(kind: TargetKind, version: str) -> str {
@@ -195,17 +215,10 @@ pub fn file_for(kind: TargetKind, version: str) -> str {
 // Parses the manifest's version, then looks up the digest for the file this target installs.
 pub fn offer_for(kind: TargetKind, key_text: str, data: [u8], sig_text: str, current: str) -> Option<OfferInfo> {
     if !verify_manifest(key_text, data, sig_text) { return .None }
-    let check = std.json.Cursor.new(data)
-    try { check.skip_value()? } catch { _ => return .None }
-    if !check.at_end() { return .None }
-    let root = std.json.Cursor.new(data)
-    let version = match json_str_field(root, "version") { .Some(v) => trim_line(v), .None => return .None }
-    if !is_upgrade(version, current) { return .None }
-    let filename = file_for(kind, version)
-    let hashes = try { root.field("sha256")? } catch { _ => return .None }
-    let hash = match json_str_field(hashes, filename) { .Some(v) => v, .None => return .None }
-    if !valid_hash(hash) { return .None }
-    Option<OfferInfo>.Some { value: OfferInfo { version, file: filename.clone(), hash: lower_str(hash), kind, target: "" } }
+    let version = match manifest_version(data, current) { .Some(v) => v, .None => return .None }
+    let filename = file_for(kind, version.clone())
+    let hash = match manifest_hash(data, filename.clone()) { .Some(v) => v, .None => return .None }
+    Option<OfferInfo>.Some { value: OfferInfo { version, file: filename, hash, kind, target: "" } }
 }
 
 fn path_exists(path: str) -> bool needs { std.sys.Fs } {
@@ -218,6 +231,18 @@ fn file_size(path: str) -> u64 needs { std.sys.Fs } {
 
 fn env_or(name: str, fallback: str) -> str needs { std.sys.Env } {
     try { std.os.env(name)? } catch { _ => fallback.clone() }
+}
+
+fn remove_file_quiet(path: str) needs { std.sys.Fs } {
+    let _ = try { std.sys.Fs.remove(path)?; true } catch { _ => false }
+}
+
+fn remove_tree_quiet(path: str) needs { std.sys.Fs } {
+    let _ = try { std.sys.Fs.remove_tree(path)?; true } catch { _ => false }
+}
+
+fn make_dir_quiet(path: str) needs { std.sys.Fs } {
+    let _ = try { std.sys.Fs.make_dir_all(path)?; true } catch { _ => false }
 }
 
 pub fn host_temp_dir() -> str needs { std.sys.Env } {
@@ -311,20 +336,20 @@ fn write_text(path: str, text: str) needs { std.sys.Fs } {
 pub fn check_to_file(out_path: str) -> bool needs { std.sys.Fs, std.sys.Env, std.sys.Process } {
     let target = match detect_target() { .Some(t) => t, .None => { write_text(out_path, "2\n"); return false } }
     let dir = "${out_path}.d"
-    let _ = try { std.sys.Fs.remove_tree(dir)?; true } catch { _ => false }
-    let _ = try { std.sys.Fs.make_dir_all(dir)?; true } catch { _ => false }
+    remove_tree_quiet(dir)
+    make_dir_quiet(dir)
     let manifest_path = std.path.join(dir, "updates.json")
     let sig_path = std.path.join(dir, "updates.json.minisig")
-    let url_m = "${RELEASES}/latest/download/updates.json"
-    let url_s = "${RELEASES}/latest/download/updates.json.minisig"
-    if !download_file(url_m, manifest_path, CHECK_MAX, 25u64) || !download_file(url_s, sig_path, CHECK_MAX, 25u64) {
-        let _ = try { std.sys.Fs.remove_tree(dir)?; true } catch { _ => false }
+    let manifest_url = "${RELEASES}/latest/download/updates.json"
+    let sig_url = "${RELEASES}/latest/download/updates.json.minisig"
+    if !download_file(manifest_url, manifest_path, CHECK_MAX, 25u64) || !download_file(sig_url, sig_path, CHECK_MAX, 25u64) {
+        remove_tree_quiet(dir)
         write_text(out_path, "2\n")
         return false
     }
     let data = read_file(manifest_path)
     let sig = try { std.sys.Fs.read_text(sig_path)? } catch { _ => "".clone() }
-    let _ = try { std.sys.Fs.remove_tree(dir)?; true } catch { _ => false }
+    remove_tree_quiet(dir)
     let offer = match offer_for(target.kind, PUBLIC_KEY, data.view_of(), sig, CURRENT_VERSION) {
         .Some(o) => o,
         .None => { write_text(out_path, "0\n"); return true }
@@ -338,7 +363,6 @@ pub fn check_to_file(out_path: str) -> bool needs { std.sys.Fs, std.sys.Env, std
 fn split_lines(text: str) -> Vec<str> {
     let out: Vec<str> = []
     for line in text.split("\n") { out.push(trim_line(line)) }
-    let _ = out
     out
 }
 
@@ -434,16 +458,16 @@ pub fn apply_prepare(offer_path: str, parent_pid: u32) -> Option<ApplyPlan> need
     } else {
         std.path.join(host_temp_dir(), "fme-update-${parent_pid}")
     }
-    let _ = try { std.sys.Fs.remove_tree(dir)?; true } catch { _ => false }
-    let _ = try { std.sys.Fs.make_dir_all(dir)?; true } catch { _ => false }
+    remove_tree_quiet(dir)
+    make_dir_quiet(dir)
     let file = std.path.join(dir, offer.file)
     let url = "${RELEASES}/download/v${offer.version}/${offer.file}"
     if !download_file(url, file, MAX_BYTES, 180u64) {
-        let _ = try { std.sys.Fs.remove_tree(dir)?; true } catch { _ => false }
+        remove_tree_quiet(dir)
         return .None
     }
     if sha256_hex(file) != offer.hash {
-        let _ = try { std.sys.Fs.remove_tree(dir)?; true } catch { _ => false }
+        remove_tree_quiet(dir)
         return .None
     }
     let target_str = offer.target.clone()
@@ -467,19 +491,19 @@ pub fn apply_prepare(offer_path: str, parent_pid: u32) -> Option<ApplyPlan> need
         try { let _ = std.sys.Process.run(cmd)?; true } catch { _ => false }
     }
     if !ok {
-        let _ = try { std.sys.Fs.remove_tree(dir)?; true } catch { _ => false }
+        remove_tree_quiet(dir)
         return .None
     }
     Option<ApplyPlan>.Some { value: ApplyPlan { kind: offer.kind, staged: file, target: target_str, program: "/usr/bin/fix-my-embed".clone(), dir, offer_path: offer_path.clone() } }
 }
 
 pub fn cleanup_plan(plan: ApplyPlan) needs { std.sys.Fs } {
-    let _ = try { std.sys.Fs.remove_tree(plan.dir)?; true } catch { _ => false }
-    let _ = try { std.sys.Fs.remove(plan.offer_path)?; true } catch { _ => false }
+    remove_tree_quiet(plan.dir)
+    remove_file_quiet(plan.offer_path)
 }
 
 pub fn cleanup_offer(offer_path: str) needs { std.sys.Fs } {
-    let _ = try { std.sys.Fs.remove(offer_path)?; true } catch { _ => false }
+    remove_file_quiet(offer_path)
 }
 
 test "stable semver comparisons only upgrade" {
