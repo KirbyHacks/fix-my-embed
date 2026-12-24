@@ -69,7 +69,7 @@ test "form keys" {
 priv fn clean_tail(tail: str, service: u32) -> str {
     let hash = before(tail, "#")
     let query = before(tail[0..hash], "?")
-    let path = if query == 0 { "/" } else { tail[0..query].clone() }
+    let path = if query == 0 && tail.len() > 0 { "/" } else { tail[0..query].clone() }
     if query < hash {
         let separator = "?"
         let pairs = tail[query + 1..hash].clone().split("&")
@@ -149,4 +149,22 @@ test "never echoes unsupported clipboard text" {
     assert rewrite("https://example.com/private?token=secret", 511) == "unsupported\nthis link"
     assert rewrite("https://example.com/private?token=secret", 255) == "paused\nthis link"
     assert rewrite("loadstring(readfile(' probe_final_old.lua'))()", 511) == "text"
+}
+
+test "percent-decoded keys drop matching tracking params" {
+    assert key_of("%73=1") == "s"
+    assert key_of("ok=1") == "ok"
+    assert key_of("x%2=1") == "x%2"
+    assert key_of("caf%C3%A9=1") == "caf!"
+    assert clean_tail("/a?%75tm_source=x&keep=1", 0) == "/a?keep=1"
+}
+
+test "clean_tail keeps fragments and mixed params" {
+    assert clean_tail("/a?s=1&ok=2#frag", 0) == "/a?ok=2#frag"
+    assert clean_tail("/p?utm_source=x&id=7&fbclid=z#top", 0) == "/p?id=7#top"
+    assert clean_tail("/a?s=1#f", 0) == "/a#f"
+    assert clean_tail("?s=1#f", 0) == "/#f"
+    assert clean_tail("/a#frag", 0) == "/a#frag"
+    assert clean_tail("?ok=2", 0) == "/?ok=2"
+    assert clean_tail("", 0) == ""
 }
