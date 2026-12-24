@@ -272,7 +272,12 @@ static void flush_icon(int force) {
 
 static void handle_properties(DBusMessage *msg) {
     const char *iface = NULL, *prop = NULL;
-    if (!dbus_message_get_args(msg, NULL, DBUS_TYPE_STRING, &iface, DBUS_TYPE_STRING, &prop, DBUS_TYPE_INVALID)) return;
+    if (!dbus_message_get_args(msg, NULL, DBUS_TYPE_STRING, &iface, DBUS_TYPE_STRING, &prop, DBUS_TYPE_INVALID)) {
+        send_reply(g_conn, dbus_message_new_error(msg, DBUS_ERROR_INVALID_ARGS, "expected interface and property"));
+        return;
+    }
+    int known_iface = strcmp(iface, "org.kde.StatusNotifierItem") == 0 || strcmp(iface, "com.canonical.dbusmenu") == 0;
+    int found = 0;
     DBusMessage *reply = dbus_message_new_method_return(msg);
     if (reply) {
         DBusMessageIter it, var;
@@ -280,6 +285,7 @@ static void handle_properties(DBusMessage *msg) {
         if (strcmp(iface, "org.kde.StatusNotifierItem") == 0) {
             int kind = -1;
             if (sni_prop_kind(prop, &kind)) {
+                found = 1;
                 if (kind == 0) {
                     const char *v = sni_string_value(prop);
                     dbus_message_iter_open_container(&it, DBUS_TYPE_VARIANT, "s", &var);
@@ -326,16 +332,19 @@ static void handle_properties(DBusMessage *msg) {
             }
         } else if (strcmp(iface, "com.canonical.dbusmenu") == 0) {
             if (strcmp(prop, "Version") == 0) {
+                found = 1;
                 uint32_t v = 3;
                 dbus_message_iter_open_container(&it, DBUS_TYPE_VARIANT, "u", &var);
                 dbus_message_iter_append_basic(&var, DBUS_TYPE_UINT32, &v);
                 dbus_message_iter_close_container(&it, &var);
             } else if (strcmp(prop, "TextDirection") == 0) {
+                found = 1;
                 const char *v = "ltr";
                 dbus_message_iter_open_container(&it, DBUS_TYPE_VARIANT, "s", &var);
                 dbus_message_iter_append_basic(&var, DBUS_TYPE_STRING, &v);
                 dbus_message_iter_close_container(&it, &var);
             } else if (strcmp(prop, "Status") == 0) {
+                found = 1;
                 const char *v = "normal";
                 dbus_message_iter_open_container(&it, DBUS_TYPE_VARIANT, "s", &var);
                 dbus_message_iter_append_basic(&var, DBUS_TYPE_STRING, &v);
@@ -343,7 +352,13 @@ static void handle_properties(DBusMessage *msg) {
             }
         }
     }
-    send_reply(g_conn, reply);
+    if (found) {
+        send_reply(g_conn, reply);
+        return;
+    }
+    if (reply) dbus_message_unref(reply);
+    const char *err = known_iface ? DBUS_ERROR_UNKNOWN_PROPERTY : DBUS_ERROR_UNKNOWN_INTERFACE;
+    send_reply(g_conn, dbus_message_new_error(msg, err, known_iface ? "unknown property" : "unknown interface"));
 }
 
 static void handle_get_all(DBusMessage *msg, const char *iface) {
