@@ -79,3 +79,44 @@ priv fn tracking(id: u32, key: str) -> bool {
         _ => false
     }
 }
+
+test "service lookup accepts known subdomains" {
+    assert service_for("mobile.twitter.com") == 0
+    assert service_for("www.x.com") == 0
+    assert service_for("vm.tiktok.com") == 2
+    assert service_for("old.reddit.com") == 4
+    assert service_for("touch.pixiv.net") == 6
+    assert service_for("m.facebook.com") == 7
+    assert service_for("example.com") == 8
+}
+
+test "tiktok short hosts keep their subdomain" {
+    assert destination(2, "vm.tiktok.com") == "vm.tnktok.com"
+    assert destination(2, "vt.tiktok.com") == "vt.tnktok.com"
+    assert destination(2, "www.tiktok.com") == "tnktok.com"
+}
+
+test "preview hosts are already fixed" {
+    assert already_fixed("fixupx.com")
+    assert already_fixed("vxtwitter.com")
+    assert already_fixed("vm.tnktok.com")
+    assert already_fixed("phixiv.net")
+    assert already_fixed("fxfb.seria.moe")
+    assert !already_fixed("x.com")
+    assert !already_fixed("tiktok.com")
+}
+
+test "tracking keys match each service" {
+    assert tracking(0, "s") && tracking(0, "ref_src")
+    assert tracking(1, "utm_medium") && tracking(1, "igshid")
+    assert tracking(2, "_r") && tracking(2, "web_id")
+    assert tracking(3, "xmt") && tracking(3, "slof")
+    assert tracking(4, "share_id") && tracking(4, "correlation_id")
+    assert tracking(7, "mibextid") && tracking(7, "share_url")
+    assert tracking(0, "fbclid") && tracking(6, "gclid")
+    assert !tracking(0, "ok")
+    assert !tracking(1, "s")
+    assert !tracking(5, "_r")
+    assert !tracking(6, "mibextid")
+    assert !tracking(7, "ref")
+}
