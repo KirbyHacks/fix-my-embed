@@ -1,6 +1,6 @@
 # Maintainer: rLow <rLow@users.noreply.github.com>
 pkgname=fix-my-embed
-pkgver=0.1.0
+pkgver=0.1.1
 pkgrel=1
 pkgdesc="Tray app that rewrites copied social links into embed-friendly links"
 arch=('x86_64')

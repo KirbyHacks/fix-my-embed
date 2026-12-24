@@ -1,6 +1,6 @@
 namespace fme
 
-pub const CURRENT_VERSION: str = "0.1.0"
+pub const CURRENT_VERSION: str = "0.1.1"
 const RELEASES: str = "https://github.com/KirbyHacks/fix-my-embed/releases"
 const PUBLIC_KEY: str = "untrusted comment: minisign public key 7982AE50013F74B7\nRWS3dD8BUK6CeQpw4w3uQF2x/vXJgzwvf9DrbRdwEyPBJPRgPUPg07hf"
 const MAX_BYTES: u64 = 67108864u64
