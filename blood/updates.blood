@@ -524,12 +524,12 @@ test "stable semver comparisons only upgrade" {
 }
 
 test "published manifest signature verifies with the embedded key" {
-    let data = "{\n  \"version\": \"0.1.0\",\n  \"sha256\": {\n    \"fix-my-embed.exe\": \"e3aec8752c2d4b8865af50af415825e3362420fea3d7cbe8984da503a4254c2e\",\n    \"fix-my-embed-linux-x86_64.AppImage\": \"93a2e4685637f4cfc192428439b6c3a930dba336c4e0d33ecf5eb4a90710a6c8\",\n    \"fix-my-embed-linux-x86_64.bin\": \"d12dd9555f30f2f2d6bd437e5d1fbf938601e80c1175f42ef91ba44037f51243\",\n    \"fix-my-embed_0.1.0_amd64.deb\": \"c8a064a7fda51ed2bbf4c17f26c7103b8fc05e07db3769dfd1bbc7a8ec9cfb8e\",\n    \"fix-my-embed-0.1.0-1-x86_64.pkg.tar.zst\": \"2a348cd485839bfb3d1083016cba196b6bdc7a23f9577ddfbfb401f861518820\"\n  }\n}\n"
-    let sig = "untrusted comment: signature from minisign secret key\nRUS3dD8BUK6CeZMULIwVdB8/AM/bDeJx8OXVFFUgiaUwDF1EsNli8tz5TQoJcnndpZts3I5Vc2fEolS98VDiOW/64QcdcV82OQU=\ntrusted comment: timestamp:1797961735\tfile:updates.json\thashed\nL5moYeV6N9DiWDCjQhGm+xgBc87yqZytgF/vW7dVrf/FSW4lYX5DrzYWwNZNi7DWSzGV18LBkdgRe1SmbJ48AA==\n"
+    let data = "{\n  \"version\": \"0.1.1\",\n  \"sha256\": {\n    \"fix-my-embed.exe\": \"59c991e9e87eac30a162cb31eefdebc7a90293c85feaa3afc6e19241a0d84778\",\n    \"fix-my-embed-linux-x86_64.AppImage\": \"c7b449921e7ae09ddd608adfc8082fad709b704898d9ff8fd05252d283d22c6a\",\n    \"fix-my-embed-linux-x86_64.bin\": \"8d1d96f1060165aa4d064650f55a90ec69cb7fc2829d3021340c2ad9685e246f\",\n    \"fix-my-embed_0.1.1_amd64.deb\": \"3b56f9648565f413bbd2ae96be004c7217331b4e4e694bc92be9a6b389eb9075\",\n    \"fix-my-embed-0.1.1-1-x86_64.pkg.tar.zst\": \"dcfda160ed1b1a354c2b6bd42c04c27207a1d3f45ec1ff799c7fc905c7c17e8f\"\n  }\n}\n"
+    let sig = "untrusted comment: signature from minisign secret key\nRURoZRFKJ3N3YuH9F3CRYmj7QXhCflYfgBJFObAT+2LXqqzFngSzFV0Tuwvece4lqS/kMC23hnzKvAFFc4TQVi5A6RtqMV7m3gw=\ntrusted comment: timestamp:1798145074\tfile:updates.json\thashed\ndREbPNDqlh7GXq19HkUMCbhkiuvUg2TguAWGNOzj7CDuEkELXhgmNid6G8LtBcJlM5zfm7sxnJ/Jfhx5THx0BQ==\n"
     let bytes = std.bytes.of_str(data)
     assert verify_manifest(PUBLIC_KEY, bytes.view_of(), sig)
-    assert offer_for(TargetKind.Binary, PUBLIC_KEY, bytes.view_of(), sig, "0.0.9") is .Some(o) && o.version == "0.1.0"
-    assert offer_for(TargetKind.Binary, PUBLIC_KEY, bytes.view_of(), sig, "0.1.0") is .None
+    assert offer_for(TargetKind.Binary, PUBLIC_KEY, bytes.view_of(), sig, "0.0.9") is .Some(o) && o.version == "0.1.1"
+    assert offer_for(TargetKind.Binary, PUBLIC_KEY, bytes.view_of(), sig, "0.1.1") is .None
     let tampered = std.bytes.of_str("${data} ")
     assert !verify_manifest(PUBLIC_KEY, tampered.view_of(), sig)
 }
