@@ -530,6 +530,6 @@ test "published manifest signature verifies with the embedded key" {
     assert verify_manifest(PUBLIC_KEY, bytes.view_of(), sig)
     assert offer_for(TargetKind.Binary, PUBLIC_KEY, bytes.view_of(), sig, "0.0.9") is .Some(o) && o.version == "0.1.0"
     assert offer_for(TargetKind.Binary, PUBLIC_KEY, bytes.view_of(), sig, "0.1.0") is .None
-    let tampered = std.bytes.of_str(data + " ")
+    let tampered = std.bytes.of_str("${data} ")
     assert !verify_manifest(PUBLIC_KEY, tampered.view_of(), sig)
 }
