@@ -8,7 +8,7 @@
 
 <p align="center">
   <a href="#install"><img alt="Windows and Linux" src="https://img.shields.io/badge/Windows_%C2%B7_Linux-x86__64-353535?style=flat-square&amp;labelColor=191919"></a>
-  <a href="#build"><img alt="Written in Blood" src="https://img.shields.io/badge/Blood-0.0.20-353535?style=flat-square&amp;labelColor=191919"></a>
+  <a href="#build"><img alt="Written in Blood" src="https://img.shields.io/badge/Blood-0.0.22-353535?style=flat-square&amp;labelColor=191919"></a>
   <a href="LICENSE"><img alt="MIT license" src="https://img.shields.io/badge/license-MIT-353535?style=flat-square&amp;labelColor=191919"></a>
 </p>
 
@@ -74,7 +74,7 @@ TikTok short links keep their `vm.` or `vt.` prefix.
 
 ## Build
 
-The app is written in [Blood](https://github.com/anomalyco/blood) 0.0.20. Install `blood` and a C compiler with its linker (`gcc` or Clang 16+), and point `BLOOD_SRC` at a Blood source checkout that contains `pkg/ui`. The app code lives in `blood/`, `platform/` and `panel/`; the build scripts sync those packages into the checkout and compile `panel.main`.
+The app is written in [Blood](https://github.com/anomalyco/blood) 0.0.22. Install `blood` and a C compiler with its linker (`gcc` or Clang 16+), and point `BLOOD_SRC` at a Blood source checkout that contains `pkg/ui`. The app code lives in `blood/`, `platform/` and `panel/`; the build scripts sync those packages into the checkout and compile `panel.main`.
 
 Linux:
 

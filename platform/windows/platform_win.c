@@ -360,8 +360,12 @@ int32_t fme_plat_create_shortcut(const uint8_t *lnk, size_t ln, const uint8_t *t
 
 static void delete_later_wide(const wchar_t *wp) {
     if (!wp || !wp[0]) return;
+    wchar_t shell[1024];
+    DWORD n = GetEnvironmentVariableW(L"COMSPEC", shell, 1024);
+    const wchar_t *cmd_exe = (n > 0 && n < 1024) ? shell : L"C:\\Windows\\System32\\cmd.exe";
     wchar_t cmd[2400];
-    swprintf(cmd, 2400, L"\"%ls\" /d /s /c \"ping -n 2 127.0.0.1 >nul & rmdir /s /q \"%ls\"\"", L"C:\\Windows\\System32\\cmd.exe", wp);
+    int len = swprintf(cmd, 2400, L"\"%ls\" /d /s /c \"ping -n 2 127.0.0.1 >nul & rmdir /s /q \"%ls\"\"", cmd_exe, wp);
+    if (len < 0 || len >= 2400) return;
     STARTUPINFOW si;
     PROCESS_INFORMATION pi;
     memset(&si, 0, sizeof(si));
