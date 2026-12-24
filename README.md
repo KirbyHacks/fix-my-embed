@@ -37,8 +37,8 @@ Choose a file from the [latest release](https://github.com/KirbyHacks/fix-my-emb
 | System | Installation |
 | :--- | :--- |
 | Windows | Run `fix-my-embed-windows-x86_64-setup.exe` or extract the portable ZIP and open `fix-my-embed.exe`. |
-| Debian or Ubuntu | `sudo apt install ./fix-my-embed_0.1.0_amd64.deb` |
-| Arch Linux | `sudo pacman -U ./fix-my-embed-0.1.0-1-x86_64.pkg.tar.zst` |
+| Debian or Ubuntu | `sudo apt install ./fix-my-embed_0.1.1_amd64.deb` |
+| Arch Linux | `sudo pacman -U ./fix-my-embed-0.1.1-1-x86_64.pkg.tar.zst` |
 | Other Linux | `chmod +x fix-my-embed-linux-x86_64.AppImage` and run the file. |
 
 Windows setup asks whether to start the app at sign-in. It opens the panel after installation. At sign-in the app starts in the tray.
