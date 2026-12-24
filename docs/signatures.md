@@ -3,7 +3,7 @@
 Download the file and its matching `.asc` signature. Get the [public key](release.asc) separately and compare its fingerprint with a copy you trust.
 
 ```text
-F8C5 01C5 9BDF 746F 8E0C  A2EE A1C5 64ED 7C10 9E42
+7BB0 F2A6 B972 B889 64E4  B1F9 ABA1 EE13 89C1 4957
 ```
 
 For example, to check the AppImage with GnuPG:
