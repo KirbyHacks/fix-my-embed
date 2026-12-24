@@ -327,8 +327,15 @@ fn first_line(text: str) -> str {
     trim_end(parts[0].clone())
 }
 
+fn update_disabled(value: Option<str>) -> bool {
+    match value {
+        .Some(v) => v.len() > 0 && v != "0",
+        .None => false
+    }
+}
+
 fn updates_allowed() -> bool needs { std.sys.Env } {
-    !(std.sys.Env.var("FME_NO_UPDATE") is .Some(_))
+    !update_disabled(std.sys.Env.var("FME_NO_UPDATE"))
 }
 
 fn init_updates(mut s: State, now: u64) needs { std.sys.Env, std.sys.Fs, std.sys.Process } {
@@ -1325,4 +1332,11 @@ fn run_app(force_show: bool) -> u8 needs { ui.WindowHost, platform.Platform, std
 
 pub fn main() -> u8 needs { std.sys.Clock, std.sys.Fs, std.sys.Env, std.sys.Process } {
     provide { ui.WindowHost, platform.Platform } { app_main() }
+}
+
+test "only a set nonzero FME_NO_UPDATE disables updates" {
+    assert !update_disabled(Option<str>.None)
+    assert !update_disabled(Option<str>.Some { value: "".clone() })
+    assert !update_disabled(Option<str>.Some { value: "0".clone() })
+    assert update_disabled(Option<str>.Some { value: "1".clone() })
 }
