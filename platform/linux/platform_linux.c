@@ -918,6 +918,8 @@ int32_t fme_plat_reduced_motion(void) { return 0; }
 
 int32_t fme_plat_activate_window(void) { return 0; }
 
+int32_t fme_plat_clear_backdrop(void) { return 0; }
+
 int32_t fme_plat_has_overlay(void) { return 0; }
 
 int32_t fme_plat_request_quit(void) { return 0; }

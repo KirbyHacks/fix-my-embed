@@ -429,6 +429,19 @@ int32_t fme_plat_activate_window(void) {
     return 1;
 }
 
+int32_t fme_plat_clear_backdrop(void) {
+    HWND h = FindWindowW(L"BloodUiWindowClass", FME_TRAY_TITLE);
+    if (!h) return 0;
+    HMODULE dwm = LoadLibraryA("dwmapi.dll");
+    if (!dwm) return 0;
+    typedef HRESULT (WINAPI *DwmSetAttr)(HWND, DWORD, const void *, DWORD);
+    DwmSetAttr set = (DwmSetAttr)(void *)GetProcAddress(dwm, "DwmSetWindowAttribute");
+    // Mica paints an opaque halo around the card; the panel blends over the desktop.
+    HRESULT hr = set ? set(h, 38, &(int){1}, 4) : E_FAIL;
+    FreeLibrary(dwm);
+    return SUCCEEDED(hr) ? 1 : 0;
+}
+
 int32_t fme_plat_prefer_software(void) {
     return SetEnvironmentVariableA("BLOOD_UI_FORCE_WARP", "1") ? 1 : 0;
 }
