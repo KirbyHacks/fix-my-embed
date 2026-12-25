@@ -1120,7 +1120,8 @@ fn center_origin(mut sh: ui.Window, mut s: State) needs { ui.WindowHost } {
     }
 }
 
-fn setup_window(mut r: ui.app.Runner<ui.app.Main, Msg>, mut s: State, start_visible: bool) needs { ui.WindowHost, std.sys.Clock } {
+fn setup_window(mut r: ui.app.Runner<ui.app.Main, Msg>, mut s: State, start_visible: bool) needs { ui.WindowHost, std.sys.Clock, platform.Platform } {
+    platform.clear_backdrop()
     r.with_window(ui.app.MAIN, |mut sh| {
         register_font(mut sh, F_BRAND, "Segoe UI", "Inter", "DejaVu Sans", "Liberation Sans", 2u8)
         register_font(mut sh, F_UI, "Segoe UI", "Inter", "DejaVu Sans", "Liberation Sans", 0u8)
@@ -1138,6 +1139,7 @@ fn setup_window(mut r: ui.app.Runner<ui.app.Main, Msg>, mut s: State, start_visi
 }
 
 fn open_panel(mut r: ui.app.Runner<ui.app.Main, Msg>, mut s: State, now: u64) needs { ui.WindowHost, platform.Platform } {
+    platform.clear_backdrop()
     if s.shown {
         let _ = platform.activate_window()
         return
