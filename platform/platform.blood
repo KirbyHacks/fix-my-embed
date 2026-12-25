@@ -16,6 +16,7 @@ pub shareable extern service Platform {
     fn delete_later(path: [u8]) = "fme_plat_delete_later"
     fn reduced_motion() -> i32 = "fme_plat_reduced_motion"
     fn activate_window() -> i32 = "fme_plat_activate_window"
+    fn clear_backdrop() -> i32 = "fme_plat_clear_backdrop"
     fn overlay_extract(target: [u8]) -> i32 = "fme_plat_overlay_extract"
     fn has_overlay() -> i32 = "fme_plat_has_overlay"
     fn request_quit() -> i32 = "fme_plat_request_quit"
@@ -66,6 +67,7 @@ pub fn delete_later(path: str) needs { Platform } {
 }
 pub fn reduced_motion() -> bool needs { Platform } { Platform.reduced_motion() != 0 }
 pub fn activate_window() -> bool needs { Platform } { Platform.activate_window() != 0 }
+pub fn clear_backdrop() needs { Platform } { let _ = Platform.clear_backdrop() }
 pub fn has_overlay() -> bool needs { Platform } { Platform.has_overlay() != 0 }
 pub fn request_quit() -> bool needs { Platform } { Platform.request_quit() != 0 }
 pub fn prefer_software() needs { Platform } { let _ = Platform.prefer_software() }
