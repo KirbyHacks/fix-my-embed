@@ -560,24 +560,24 @@ fn draw_header(s: State, mut v: ui.View<Msg>) {
     let brand = v.style(ui.Style { font: ui.Font.sized(17.0, F_BRAND), color: .Some(c(0xffffff)) })
     let auto_label = v.style(ui.Style { font: ui.Font.sized(12.0, F_UI), color: .Some(c(0xaaaaaa)) })
     let hot = switch_hovered(mut v)
-    let knob = v.spring("switch-knob", if s.auto { 1.0 } else { 0.0 }, ui.motion.POP)
+    let knob = v.spring("switch-knob", if s.auto { 1.0 } else { 0.0 }, motion.POP)
     let travel = ui.nonneg_f32(knob) * 18.0
     let halo_style = v.style(ui.Style {
         radius: 16.0, bg: .Some(ui.Color.from_rgb(0xffffffu32, 0.07)),
         opacity: if hot { 1.0 } else { 0.0 }, animate: true,
-        transition: .Curve(ui.motion.Spring { duration: 0.14, bounce: 0.0 }),
+        transition: .Curve(motion.Spring { duration: 0.14, bounce: 0.0 }),
     })
     let track_style = v.style(ui.Style {
         radius: 12.0,
         bg: .Some(c(if s.auto { 0xffffff } else { 0x333333 })),
         animate: true,
-        transition: .Curve(ui.motion.Spring { duration: 0.18, bounce: 0.0 }),
+        transition: .Curve(motion.Spring { duration: 0.18, bounce: 0.0 }),
     })
     let knob_style = v.style(ui.Style {
         radius: 9.0,
         bg: .Some(c(if s.auto { 0x0b0b0b } else { 0xbbbbbb })),
         animate: true,
-        transition: .Curve(ui.motion.Spring { duration: 0.25, bounce: 0.15 }),
+        transition: .Curve(motion.Spring { duration: 0.25, bounce: 0.15 }),
     })
     let clear = ui.Color.clear()
     let action_style = v.style(ui.Style {
@@ -714,7 +714,7 @@ fn draw_event(s: State, hover: i64, mut v: ui.View<Msg>) {
     let line_style = v.style(ui.Style {
         pad: ui.Insets { left: 19.0, top: 0.0, right: 19.0, bottom: 0.0 },
         fade_enter: true, fade_exit: true, enter_dy: 2.0,
-        transition: .Curve(ui.motion.Spring { duration: 0.16, bounce: 0.0 }),
+        transition: .Curve(motion.Spring { duration: 0.16, bounce: 0.0 }),
     })
     let ev_font = ui.Font.sized(11.5, F_MONO)
     let meta_style = v.style(ui.Style { font: ui.Font.sized(10.5, F_MONO), color: .Some(c(0x909090)) })

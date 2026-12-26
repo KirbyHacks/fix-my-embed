@@ -1,5 +1,5 @@
 # Builds the Windows app, self-extracting setup and portable ZIP with the Blood toolchain.
-# Set BLOOD_SRC to a Blood 0.0.22 source checkout and have blood + the Windows C toolchain on PATH.
+# Set BLOOD_SRC to a Blood 0.0.24 source checkout and have blood + the Windows C toolchain on PATH.
 param(
     [string]$BloodSrc = $env:BLOOD_SRC,
     [string]$OutDir = ""
@@ -96,6 +96,7 @@ Package {
     deps: [
         Dep { name: "ui", source: .Path { path: "../ui" }, allow_ffi: true }
         Dep { name: "ui.app", source: .Path { path: "../ui/app" }, allow_ffi: true }
+        Dep { name: "motion", source: .Path { path: "../motion" } }
         Dep { name: "fme", source: .Path { path: "../fme" }, caps: [.Env, .Fs, .Process] }
         Dep { name: "platform", source: .Path { path: "../platform" }, allow_ffi: true }
     ]
