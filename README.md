@@ -66,7 +66,7 @@ The app rewrites links locally and saves only your preferences. When you share a
 | Site | Preview domain | Site | Preview domain |
 | :--- | :--- | :--- | :--- |
 | X / Twitter | `fixupx.com` | Reddit | `vxreddit.com` |
-| Instagram | `kkinstagram.com` | Bluesky | `fxbsky.app` |
+| Instagram | `oginstagram.com` | Bluesky | `fxbsky.app` |
 | TikTok | `tnktok.com` | Pixiv | `phixiv.net` |
 | Threads | `fixthreads.net` | Facebook | `facebed.com` |
 
