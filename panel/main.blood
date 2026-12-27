@@ -7,7 +7,7 @@ const PANEL_H: f32 = 178.6
 
 const NAMES: [str; 8] = ["X", "Instagram", "TikTok", "Threads", "Reddit", "Bluesky", "Pixiv", "Facebook"]
 const FROM: [str; 8] = ["x.com", "instagram.com", "tiktok.com", "threads.com", "reddit.com", "bsky.app", "pixiv.net", "facebook.com"]
-const TO: [str; 8] = ["fixupx.com", "kkinstagram.com", "tnktok.com", "fixthreads.net", "vxreddit.com", "fxbsky.app", "phixiv.net", "facebed.com"]
+const TO: [str; 8] = ["fixupx.com", "oginstagram.com", "tnktok.com", "fixthreads.net", "vxreddit.com", "fxbsky.app", "phixiv.net", "facebed.com"]
 const MASKS: [str; 8] = [MASK_X, MASK_INSTAGRAM, MASK_TIKTOK, MASK_THREADS, MASK_REDDIT, MASK_BLUESKY, MASK_PIXIV, MASK_FACEBOOK]
 
 const TONE_FIX: u8 = 0
