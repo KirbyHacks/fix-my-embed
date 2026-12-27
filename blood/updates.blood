@@ -1,6 +1,6 @@
 namespace fme
 
-pub const CURRENT_VERSION: str = "0.1.2"
+pub const CURRENT_VERSION: str = "0.1.3"
 const RELEASES: str = "https://github.com/KirbyHacks/fix-my-embed/releases"
 const PUBLIC_KEY: str = "untrusted comment: minisign public key 627773274A116568\nRWRoZRFKJ3N3YhV7gph6VuRdXYMoNP4u2OV1kiGYApQUMVU2jTapkHjT"
 const MAX_BYTES: u64 = 67108864u64
@@ -524,12 +524,12 @@ test "stable semver comparisons only upgrade" {
 }
 
 test "published manifest signature verifies with the embedded key" {
-    let data = "{\n  \"version\": \"0.1.2\",\n  \"sha256\": {\n    \"fix-my-embed.exe\": \"4ea20cf37f26a095d8926ae67e8af91e89fe87e80e5ca66292a7ab60957cca12\",\n    \"fix-my-embed-linux-x86_64.AppImage\": \"11670b8771863f055ce93355916444cb49e8d51d986bc82ef54ba269403bf971\",\n    \"fix-my-embed-linux-x86_64.bin\": \"59ad32fd558b8999549761fe267505f408ccd19515bd692df43648894cd01415\",\n    \"fix-my-embed_0.1.2_amd64.deb\": \"f68dc0fe932a289c8d89aed621d6626b560b38edc1c0eb854c8c89d9498f6a41\",\n    \"fix-my-embed-0.1.2-1-x86_64.pkg.tar.zst\": \"b334175114128149129022c680128413fcbe99937344a3adb33f7e6ac4229070\"\n  }\n}\n"
-    let sig = "untrusted comment: signature from minisign secret key\nRURoZRFKJ3N3YsYzj5BsDnjxdHwR+WckoYqyZaK7/cT70kqNmZtxbq+SrCauVdUS7iQlBnbaQrxRjFw/XzvEfu6DIMwUJCO3fQ0=\ntrusted comment: timestamp:1798326221\tfile:updates.json\thashed\n5P9gfUSFyKAueQtUjglkjsr5YYsdjZys4gyy/s4ZTuFfB2yCpsaEiysafYZ/vv/dTX5qlIgL9nRep1lJU03dCg==\n"
+    let data = "{\n  \"version\": \"0.1.3\",\n  \"sha256\": {\n    \"fix-my-embed.exe\": \"e8d9b34fbbb72905561d3f76a387281493891bc3d978d234067705e56c250f27\",\n    \"fix-my-embed-linux-x86_64.AppImage\": \"0636dd2e16a2a8a321dd994b68a2dbb2901689fcfe604814b823948f2a35a94f\",\n    \"fix-my-embed-linux-x86_64.bin\": \"c8484abea5dc4f11fe6210fd86f1ae4e667cf0ad8aecadfec7d557e92285bb85\",\n    \"fix-my-embed_0.1.3_amd64.deb\": \"2e6b5ac79b89a7e680d711bef9a6dbbf6188235292d1a76cf2a9d884f37eab69\",\n    \"fix-my-embed-0.1.3-1-x86_64.pkg.tar.zst\": \"a24ef1207ef9870c0d21463e1650772f3d30c269b64c39b414b0a30e1cd27420\"\n  }\n}\n"
+    let sig = "untrusted comment: signature from minisign secret key\nRURoZRFKJ3N3YjbygdlETgxqlrwj9fHdBXrZK5uaxB9f9x7CoN+T0PRYsDAu6NH8R9mLI4KyTv6Vk3jVqLnoB56ZYHiN+0HLqAA=\ntrusted comment: timestamp:1798410712\tfile:updates.json\thashed\n843SXBX6BI0Fy/7hWeQOMleKuxLT8DnelAkOf6J3NyzE3Bk6HTqv0mQRs5fVYFZg6FvTAsdrinqsfSDAkEXCAA==\n"
     let bytes = std.bytes.of_str(data)
     assert verify_manifest(PUBLIC_KEY, bytes.view_of(), sig)
-    assert offer_for(TargetKind.Binary, PUBLIC_KEY, bytes.view_of(), sig, "0.0.9") is .Some(o) && o.version == "0.1.2"
-    assert offer_for(TargetKind.Binary, PUBLIC_KEY, bytes.view_of(), sig, "0.1.2") is .None
+    assert offer_for(TargetKind.Binary, PUBLIC_KEY, bytes.view_of(), sig, "0.1.2") is .Some(o) && o.version == "0.1.3"
+    assert offer_for(TargetKind.Binary, PUBLIC_KEY, bytes.view_of(), sig, "0.1.3") is .None
     let tampered = std.bytes.of_str("${data} ")
     assert !verify_manifest(PUBLIC_KEY, tampered.view_of(), sig)
 }
