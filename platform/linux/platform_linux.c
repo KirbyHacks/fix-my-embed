@@ -927,3 +927,9 @@ int32_t fme_plat_request_quit(void) { return 0; }
 int32_t fme_plat_prefer_software(void) { return 1; }
 
 int32_t fme_plat_overlay_extract(const uint8_t *target, size_t tn) { (void)target; (void)tn; return 0; }
+
+int32_t fme_plat_clipboard_write(const uint8_t *utf8, size_t len) { (void)utf8; (void)len; return 0; }
+
+uint32_t fme_plat_clipboard_read(uint8_t *out, size_t cap) { (void)out; (void)cap; return 0u; }
+
+int32_t fme_plat_panel_origin(float w, float h, float *out, size_t out_len) { (void)w; (void)h; (void)out; (void)out_len; return 0; }

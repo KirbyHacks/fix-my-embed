@@ -21,6 +21,9 @@ pub shareable extern service Platform {
     fn has_overlay() -> i32 = "fme_plat_has_overlay"
     fn request_quit() -> i32 = "fme_plat_request_quit"
     fn prefer_software() -> i32 = "fme_plat_prefer_software"
+    fn clipboard_read(mut out: [u8]) -> u32 = "fme_plat_clipboard_read"
+    fn clipboard_write(text: [u8]) -> i32 = "fme_plat_clipboard_write"
+    fn panel_origin(w: f32, h: f32, mut out: [f32]) -> i32 = "fme_plat_panel_origin"
 }
 
 pub const EVENT_NONE: i32 = 0
@@ -71,6 +74,30 @@ pub fn clear_backdrop() needs { Platform } { let _ = Platform.clear_backdrop() }
 pub fn has_overlay() -> bool needs { Platform } { Platform.has_overlay() != 0 }
 pub fn request_quit() -> bool needs { Platform } { Platform.request_quit() != 0 }
 pub fn prefer_software() needs { Platform } { let _ = Platform.prefer_software() }
+pub fn clipboard_read() -> Option<str> needs { Platform } {
+    for _attempt in 0u64..3u64 {
+        provide { std.mem.Arena } {
+            let empty: [u8] = std.slice.new<u8>(0, 0)
+            let needed = Platform.clipboard_read(mut empty).to_u64()
+            if needed == 0u64 || needed > 67108864u64 { return .None }
+            let out: [u8] = std.slice.new<u8>(needed, 0)
+            let got = Platform.clipboard_read(mut out).to_u64()
+            if got == needed { return .Some(std.text.from_utf8_lossy(out[0u64..needed])) }
+        }
+    }
+    .None
+}
+pub fn clipboard_write(text: str) -> bool needs { Platform } {
+    let bytes = std.bytes.of_str(text)
+    Platform.clipboard_write(bytes.view_of()) != 0
+}
+pub fn panel_origin(w: f32, h: f32) -> Option<(f32, f32)> needs { Platform } {
+    provide { std.mem.Arena } {
+        let out: [f32] = std.slice.new<f32>(2, 0.0)
+        if Platform.panel_origin(w, h, mut out) != 0 { return .Some((out[0], out[1])) }
+        .None
+    }
+}
 pub fn overlay_extract(target: str) -> i32 needs { Platform } {
     let a = std.bytes.of_str(target)
     Platform.overlay_extract(a.view_of())

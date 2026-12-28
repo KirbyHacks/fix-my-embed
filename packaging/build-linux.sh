@@ -15,6 +15,11 @@ cp "$repo"/panel/main.blood "$repo"/panel/tray_icon.blood "$repo"/panel/icon_dat
 cp "$repo"/platform/package.blood "$repo"/platform/platform.blood "$blood_src/pkg/platform/"
 cp "$repo"/platform/windows/*.c "$blood_src/pkg/platform/windows/"
 cp "$repo"/platform/linux/*.c "$blood_src/pkg/platform/linux/"
+if [ ! -d "$blood_src/pkg/ui/win" ]; then
+  echo "missing Blood source checkout pkg/ui/win: set BLOOD_SRC" >&2
+  exit 1
+fi
+cp "$repo"/packaging/blood-ui-win/*.c "$repo"/packaging/blood-ui-win/*.h "$blood_src/pkg/ui/win/"
 cat > "$blood_src/pkg/panel/package.blood" <<'EOF'
 Package {
     name: "panel"

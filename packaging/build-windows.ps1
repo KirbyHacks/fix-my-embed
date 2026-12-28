@@ -85,6 +85,9 @@ Copy-Item "$repo\panel\main.blood","$repo\panel\tray_icon.blood","$repo\panel\ic
 Copy-Item "$repo\platform\package.blood","$repo\platform\platform.blood" $platform -Force
 Copy-Item "$repo\platform\windows\*.c" "$platform\windows" -Force
 Copy-Item "$repo\platform\linux\*.c" "$platform\linux" -Force
+$uiwin = Join-Path $BloodSrc "pkg\ui\win"
+if (-not (Test-Path $uiwin)) { throw "missing $uiwin in Blood source checkout" }
+Copy-Item "$repo\packaging\blood-ui-win\*.c","$repo\packaging\blood-ui-win\*.h" $uiwin -Force
 
 # The workspace member manifest points at the checkout's sibling packages.
 $manifest = @'

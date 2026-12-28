@@ -39,7 +39,7 @@ const UPDATE_INSTALLING: u8 = 2
 const UPDATE_FAILED: u8 = 3
 
 @derive(Copy, Eq, Show)
-enum Msg { ToggleAuto, ToggleService(u64), Poll, Frame, Close, Update }
+enum Msg { ToggleAuto, ToggleService(u64), Frame, Close, Update }
 
 @derive(Copy)
 struct Images {
@@ -79,6 +79,8 @@ struct State {
     last_poll_ns: u64 = 0
     visible: bool = false
     shown: bool = false
+    window_open: bool = false
+    window_shown: bool = false
     opacity: f32 = 0.0
     fade_from: f32 = 0.0
     fade_to: f32 = 1.0
@@ -797,9 +799,6 @@ fn on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { std.sys.Fs, s
                 save_settings(s)
             }
         }
-        .Poll => {
-            advance_fade(mut s, std.sys.Clock.now())
-        }
         .Frame => {
             advance_fade(mut s, std.sys.Clock.now())
         }
@@ -1120,7 +1119,19 @@ fn center_origin(mut sh: ui.Window, mut s: State) needs { ui.WindowHost } {
     }
 }
 
-fn setup_window(mut r: ui.app.Runner<ui.app.Main, Msg>, mut s: State, start_visible: bool) needs { ui.WindowHost, std.sys.Clock, platform.Platform } {
+fn center_origin_platform(mut s: State) needs { platform.Platform } {
+    match platform.panel_origin(W, H) {
+        .Some(p) => {
+            let (ox, oy) = p
+            s.origin_x = ox
+            s.origin_y = oy
+            s.centered = true
+        }
+        .None => {}
+    }
+}
+
+fn setup_window(mut r: ui.app.Runner<ui.app.Main, Msg>, mut s: State, center: bool) needs { ui.WindowHost, platform.Platform } {
     platform.clear_backdrop()
     r.with_window(ui.app.MAIN, |mut sh| {
         register_font(mut sh, F_BRAND, "Segoe UI", "Inter", "DejaVu Sans", "Liberation Sans", 2u8)
@@ -1129,24 +1140,16 @@ fn setup_window(mut r: ui.app.Runner<ui.app.Main, Msg>, mut s: State, start_visi
     })
     r.with_window(ui.app.MAIN, |mut sh| {
         s.imgs = upload_all(mut sh)
-        center_origin(mut sh, mut s)
+        if center { center_origin(mut sh, mut s) }
     })
-    if start_visible {
-        start_fade(mut s, 1.0, std.sys.Clock.now())
-        s.activate_pending = true
-    }
     r.invalidate(ui.app.MAIN)
 }
 
-fn open_panel(mut r: ui.app.Runner<ui.app.Main, Msg>, mut s: State, now: u64) needs { ui.WindowHost, platform.Platform } {
-    platform.clear_backdrop()
+fn open_panel(mut r: ui.app.Runner<ui.app.Main, Msg>, mut s: State, now: u64) needs { platform.Platform } {
     if s.shown {
-        let _ = platform.activate_window()
+        if s.window_shown || !std.os.windows() { let _ = platform.activate_window() }
         return
     }
-    r.with_window(ui.app.MAIN, |mut sh| {
-        center_origin(mut sh, mut s)
-    })
     s.focused_since_open = false
     s.last_blur_ns = 0u64
     s.activate_pending = true
@@ -1182,19 +1185,30 @@ fn poll_clipboard(mut r: ui.app.Runner<ui.app.Main, Msg>, mut s: State) needs { 
     s.last_poll_ns = now
     let raw = ""
     let got = false
-    r.with_window(ui.app.MAIN, |mut sh| {
-        if sh.clipboard_read() is .Some(text) {
+    if std.os.windows() {
+        if platform.clipboard_read() is .Some(text) {
             raw = move text
             got = true
         }
-    })
+    } else {
+        r.with_window(ui.app.MAIN, |mut sh| {
+            if sh.clipboard_read() is .Some(text) {
+                raw = move text
+                got = true
+            }
+        })
+    }
     if !got { return }
     let rev0 = s.ev_rev
     let fixed = process_clipboard(mut s, raw, now)
     if fixed.len() > 0 {
-        r.with_window(ui.app.MAIN, |mut sh| {
-            let _ = sh.clipboard_write(fixed)
-        })
+        if std.os.windows() {
+            let _ = platform.clipboard_write(fixed)
+        } else {
+            r.with_window(ui.app.MAIN, |mut sh| {
+                let _ = sh.clipboard_write(fixed)
+            })
+        }
         start_pulse(mut s, now)
     }
     if s.ev_rev != rev0 { r.invalidate(ui.app.MAIN) }
@@ -1203,26 +1217,48 @@ fn poll_clipboard(mut r: ui.app.Runner<ui.app.Main, Msg>, mut s: State) needs { 
 fn run_app(force_show: bool) -> u8 needs { ui.WindowHost, platform.Platform, std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Process } {
     platform.prefer_software()
     let r = ui.app.Runner.open<ui.app.Main, Msg>()
+    r.set_quit_policy(ui.app.QuitPolicy.Explicit)
     defer r.close()
     let s = State {}
     load_settings(mut s)
     let now0 = std.sys.Clock.now()
     init_updates(mut s, now0)
     s.reduced_motion = platform.reduced_motion()
-    let tray_ok = platform.tray_init()
-    s.tray_ok = tray_ok
-    if tray_ok {
-        let _ = platform.tray_set_tooltip("fix my embed")
-        refresh_tray(s)
+    let tray_ready = false
+    if !force_show {
+        let tray_ok = platform.tray_init()
+        s.tray_ok = tray_ok
+        if tray_ok {
+            let _ = platform.tray_set_tooltip("fix my embed")
+            refresh_tray(s)
+        }
+        tray_ready = true
     }
-    let start_visible = force_show || !tray_ok
-    if start_visible { s.visible = true }
+    let start_visible = force_show || !s.tray_ok
+    if start_visible {
+        s.visible = true
+        start_fade(mut s, 1.0, now0)
+        s.activate_pending = true
+    }
     let opened = false
+    let defer_window = std.os.windows()
     let clean = true
+    let first_loop = true
     defer { if !clean { r.abort_turn() } }
 
     while !r.should_exit() {
         clean = false
+        if first_loop {
+            first_loop = false
+        } else if !tray_ready {
+            tray_ready = true
+            let tray_ok = platform.tray_init()
+            s.tray_ok = tray_ok
+            if tray_ok {
+                let _ = platform.tray_set_tooltip("fix my embed")
+                refresh_tray(s)
+            }
+        }
         let now = std.sys.Clock.now()
         let op0 = s.opacity
         advance_fade(mut s, now)
@@ -1254,32 +1290,47 @@ fn run_app(force_show: bool) -> u8 needs { ui.WindowHost, platform.Platform, std
         }
         tick_pulse(mut s, now)
         if poll_updates(mut s, now) { r.invalidate(ui.app.MAIN) }
+        if defer_window && s.visible && !s.window_open { center_origin_platform(mut s) }
         r.sh.clear()
-        r.sh.window_with(ui.app.MAIN, "fix my embed", ui.app.WindowSpec {
-            kind: .FloatingPanel {
-                size: ui.app.Size.new(W, H)
-                origin: if s.centered {
-                    Option<ui.app.Point>.Some { value: ui.app.Point.new(s.origin_x, s.origin_y) }
-                } else {
-                    Option<ui.app.Point>.None
+        if !defer_window || s.visible {
+            r.sh.window_with(ui.app.MAIN, "fix my embed", ui.app.WindowSpec {
+                kind: .FloatingPanel {
+                    size: ui.app.Size.new(W, H)
+                    origin: if s.centered {
+                        Option<ui.app.Point>.Some { value: ui.app.Point.new(s.origin_x, s.origin_y) }
+                    } else {
+                        Option<ui.app.Point>.None
+                    }
+                    focus: ui.PanelFocus.Activating
+                    close: .Hide
+                    visible: s.visible
                 }
-                focus: ui.PanelFocus.Activating
-                close: .Hide
-                visible: s.visible
-            }
-        })
-        let poll_ms: i64 = if s.auto || s.visible { 100 } else { 500 }
-        r.sh.every("clipboard-poll", std.time.millis(poll_ms), Msg.Poll)
+            })
+        }
+        let poll_ms: u64 = if s.auto || s.visible { 100u64 } else { 500u64 }
+        r.set_idle_wait_ms(poll_ms)
         if s.fade_start != 0u64 || s.pulse_start_ns != 0u64 {
             r.sh.every("frame-tick", std.time.millis(16i64), Msg.Frame)
         }
         r.reconcile_windows()
-        if !opened {
+        if defer_window {
+            if s.visible && !s.window_open {
+                if !r.is_open(ui.app.MAIN) { clean = true; return 2u8 }
+                s.window_open = true
+                s.window_shown = true
+                setup_window(mut r, mut s, false)
+            } else if s.window_open && !r.is_open(ui.app.MAIN) {
+                s.window_open = false
+                s.window_shown = false
+                s.imgs = Images {}
+            }
+        } else if !opened {
             if !r.is_open(ui.app.MAIN) { clean = true; return 2u8 }
             opened = true
-            setup_window(mut r, mut s, start_visible)
+            setup_window(mut r, mut s, true)
+            s.window_shown = s.visible
         }
-        if s.activate_pending {
+        if s.activate_pending && (s.window_shown || !defer_window) {
             s.activate_pending = false
             let _ = platform.activate_window()
         }

@@ -442,8 +442,142 @@ int32_t fme_plat_clear_backdrop(void) {
     return SUCCEEDED(hr) ? 1 : 0;
 }
 
+static const GUID fme_iid_idxgifactory = { 0x7b7166ec, 0x21c7, 0x44ae, { 0xb2, 0x1a, 0xc9, 0xae, 0x32, 0x1a, 0xe3, 0x69 } };
+
+typedef HRESULT (WINAPI *FmeCreateDXGIFactoryFn)(REFIID, void **);
+
+static DWORD WINAPI fme_prewarm_proc(LPVOID arg) {
+    (void)arg;
+    HMODULE dxgi = LoadLibraryA("dxgi.dll");
+    if (dxgi) {
+        FmeCreateDXGIFactoryFn create = (FmeCreateDXGIFactoryFn)(void *)GetProcAddress(dxgi, "CreateDXGIFactory");
+        if (create) {
+            IUnknown *factory = NULL;
+            if (SUCCEEDED(create(&fme_iid_idxgifactory, (void **)&factory)) && factory) {
+                factory->lpVtbl->Release(factory);
+            }
+        }
+    }
+    LoadLibraryA("D3D12Core.dll");
+    LoadLibraryA("d3d10warp.dll");
+    LoadLibraryA("TextShaping.dll");
+    LoadLibraryA("uiautomationcore.dll");
+    LoadLibraryA("textinputframework.dll");
+    return 0;
+}
+
 int32_t fme_plat_prefer_software(void) {
-    return SetEnvironmentVariableA("BLOOD_UI_FORCE_WARP", "1") ? 1 : 0;
+    int ok = SetEnvironmentVariableA("BLOOD_UI_FORCE_WARP", "1") ? 1 : 0;
+    if (!SetEnvironmentVariableA("BLOOD_UI_CLEARTYPE", "0")) ok = 0;
+    HANDLE th = CreateThread(NULL, 0, fme_prewarm_proc, NULL, 0, NULL);
+    if (th) CloseHandle(th);
+    return ok;
+}
+
+int32_t fme_plat_panel_origin(float w, float h, float *out, size_t out_len) {
+    if (!out || out_len < 2u) return 0;
+    POINT pt;
+    if (!GetCursorPos(&pt)) return 0;
+    HMONITOR mon = MonitorFromPoint(pt, MONITOR_DEFAULTTONEAREST);
+    if (!mon) return 0;
+    MONITORINFO mi;
+    memset(&mi, 0, sizeof(mi));
+    mi.cbSize = sizeof(mi);
+    if (!GetMonitorInfoW(mon, &mi)) return 0;
+    float scale = 1.0f;
+    HMODULE shcore = LoadLibraryA("shcore.dll");
+    if (shcore) {
+        typedef HRESULT (WINAPI *GetDpiForMonitorFn)(HMONITOR, int, UINT *, UINT *);
+        GetDpiForMonitorFn fn = (GetDpiForMonitorFn)(void *)GetProcAddress(shcore, "GetDpiForMonitor");
+        if (fn) {
+            UINT dx = 96u, dy = 96u;
+            if (SUCCEEDED(fn(mon, 0, &dx, &dy)) && dx >= 48u) scale = (float)dx / 96.0f;
+        }
+        FreeLibrary(shcore);
+    }
+    if (!(scale > 0.0f)) scale = 1.0f;
+    float fx = (float)mi.rcMonitor.left;
+    float fy = (float)mi.rcMonitor.top;
+    float vx = fx + (float)(mi.rcWork.left - mi.rcMonitor.left) / scale;
+    float vy = fy + (float)(mi.rcWork.top - mi.rcMonitor.top) / scale;
+    float vw = (float)(mi.rcWork.right - mi.rcWork.left) / scale;
+    float vh = (float)(mi.rcWork.bottom - mi.rcWork.top) / scale;
+    if (vw <= 1.0f || vh <= 1.0f) return 0;
+    out[0] = vx + (vw - w) * 0.5f;
+    out[1] = vy + (vh - h) * 0.5f;
+    return 1;
+}
+
+static int fme_open_clipboard(void) {
+    static const DWORD delays[] = { 1u, 2u, 4u, 8u, 16u };
+    for (size_t attempt = 0u; ; attempt++) {
+        if (OpenClipboard(NULL)) return 1;
+        if (attempt >= sizeof(delays) / sizeof(delays[0]) || GetLastError() != ERROR_ACCESS_DENIED) return 0;
+        Sleep(delays[attempt]);
+    }
+}
+
+int32_t fme_plat_clipboard_write(const uint8_t *utf8, size_t len) {
+    if (!utf8 && len > 0u) return 0;
+    if (len > (size_t)INT32_MAX) return 0;
+    int wlen = len > 0u ? MultiByteToWideChar(CP_UTF8, 0u, (const char *)utf8, (int)len, NULL, 0) : 0;
+    if (len > 0u && wlen <= 0) return 0;
+    HGLOBAL hmem = GlobalAlloc(GMEM_MOVEABLE, ((size_t)wlen + 1u) * sizeof(wchar_t));
+    if (!hmem) return 0;
+    wchar_t *dst = (wchar_t *)GlobalLock(hmem);
+    if (!dst) {
+        GlobalFree(hmem);
+        return 0;
+    }
+    if (wlen > 0) {
+        int written = MultiByteToWideChar(CP_UTF8, 0u, (const char *)utf8, (int)len, dst, wlen);
+        if (written <= 0) {
+            GlobalUnlock(hmem);
+            GlobalFree(hmem);
+            return 0;
+        }
+        dst[written] = L'\0';
+    } else {
+        dst[0] = L'\0';
+    }
+    GlobalUnlock(hmem);
+    if (!fme_open_clipboard()) {
+        GlobalFree(hmem);
+        return 0;
+    }
+    int ok = 0;
+    if (EmptyClipboard() && SetClipboardData(CF_UNICODETEXT, hmem) != NULL) ok = 1;
+    else GlobalFree(hmem);
+    CloseClipboard();
+    return ok;
+}
+
+uint32_t fme_plat_clipboard_read(uint8_t *out, size_t cap) {
+    if (!fme_open_clipboard()) return 0u;
+    uint32_t result = 0u;
+    HANDLE hdata = GetClipboardData(CF_UNICODETEXT);
+    if (hdata) {
+        SIZE_T gbytes = GlobalSize(hdata);
+        size_t max_wchars = (size_t)(gbytes / sizeof(wchar_t));
+        const wchar_t *src = max_wchars > 0u ? (const wchar_t *)GlobalLock(hdata) : NULL;
+        if (src) {
+            size_t wlen = wcsnlen(src, max_wchars);
+            if (wlen > 0u && wlen <= (size_t)INT32_MAX) {
+                int need = WideCharToMultiByte(CP_UTF8, 0u, src, (int)wlen, NULL, 0, NULL, NULL);
+                if (need > 0) {
+                    if (!out || cap == 0u || (size_t)need > cap) {
+                        result = (uint32_t)need;
+                    } else {
+                        int got = WideCharToMultiByte(CP_UTF8, 0u, src, (int)wlen, (char *)out, need, NULL, NULL);
+                        if (got > 0) result = (uint32_t)got;
+                    }
+                }
+            }
+            GlobalUnlock(hdata);
+        }
+    }
+    CloseClipboard();
+    return result;
 }
 
 int32_t fme_plat_request_quit(void) {
