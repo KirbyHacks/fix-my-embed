@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Builds the Linux app with the Blood toolchain and packages every release format.
-# Set BLOOD_SRC to a Blood 0.0.20 source checkout (contains pkg/ui).
+# Set BLOOD_SRC to a Blood 0.0.26 source checkout (contains pkg/ui).
 set -euo pipefail
 repo=$(cd "$(dirname "$0")/.." && pwd)
 blood_src=${BLOOD_SRC:?Set BLOOD_SRC to a Blood source checkout}
@@ -24,6 +24,7 @@ Package {
     deps: [
         Dep { name: "ui", source: .Path { path: "../ui" }, allow_ffi: true }
         Dep { name: "ui.app", source: .Path { path: "../ui/app" }, allow_ffi: true }
+        Dep { name: "motion", source: .Path { path: "../motion" } }
         Dep { name: "fme", source: .Path { path: "../fme" }, caps: [.Env, .Fs, .Process] }
         Dep { name: "platform", source: .Path { path: "../platform" }, allow_ffi: true }
     ]
@@ -31,5 +32,5 @@ Package {
 EOF
 mkdir -p "$out"
 bin=$(realpath -m "$out/fix-my-embed-linux-x86_64.bin")
-(cd "$blood_src" && blood build panel.main -o "$bin")
+(cd "$blood_src" && blood build panel.main --release -o "$bin")
 bash "$repo/packaging/linux/make-extra.sh" "$out" "$bin"

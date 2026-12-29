@@ -69,7 +69,7 @@ test "form keys" {
 priv fn clean_tail(tail: str, service: u32) -> str {
     let hash = before(tail, "#")
     let query = before(tail[0..hash], "?")
-    let path = if query == 0 { "/" } else { tail[0..query].clone() }
+    let path = if tail.len() == 0 { "" } else if query == 0 { "/" } else { tail[0..query].clone() }
     if query < hash {
         let separator = "?"
         let pairs = tail[query + 1..hash].clone().split("&")

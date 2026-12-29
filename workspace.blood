@@ -1,1 +1,4 @@
-Workspace { members: ["blood", "platform", "panel"] }
+Workspace {
+    toolchain: "0.0.26"
+    members: ["blood", "platform", "panel"]
+}

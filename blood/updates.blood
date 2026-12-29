@@ -517,7 +517,8 @@ pub fn cleanup_offer(offer_path: str) needs { std.sys.Fs } {
 test "stable semver comparisons only upgrade" {
     assert is_upgrade("1.2.3", "1.2.2")
     assert is_upgrade("1.10.0", "1.9.9")
-    assert !is_upgrade("1.2.10", "1.2.3")
+    assert is_upgrade("1.2.10", "1.2.3")
+    assert !is_upgrade("1.2.3", "1.2.10")
     assert !is_upgrade("1.3.0-beta.2", "1.2.3")
     assert !is_upgrade("1.3.0+local", "1.2.3")
     assert parse_semver("01.2.3") is .None
@@ -530,6 +531,6 @@ test "published manifest signature verifies with the embedded key" {
     assert verify_manifest(PUBLIC_KEY, bytes.view_of(), sig)
     assert offer_for(TargetKind.Binary, PUBLIC_KEY, bytes.view_of(), sig, "0.0.9") is .Some(o) && o.version == "0.1.0"
     assert offer_for(TargetKind.Binary, PUBLIC_KEY, bytes.view_of(), sig, "0.1.0") is .None
-    let tampered = std.bytes.of_str(data + " ")
+    let tampered = std.bytes.of_str("${data} ")
     assert !verify_manifest(PUBLIC_KEY, tampered.view_of(), sig)
 }
