@@ -1,8 +1,8 @@
 namespace fme
 
-pub const CURRENT_VERSION: str = "0.1.0"
+pub const CURRENT_VERSION: str = "0.1.5"
 const RELEASES: str = "https://github.com/KirbyHacks/fix-my-embed/releases"
-const PUBLIC_KEY: str = "untrusted comment: minisign public key 7982AE50013F74B7\nRWS3dD8BUK6CeQpw4w3uQF2x/vXJgzwvf9DrbRdwEyPBJPRgPUPg07hf"
+const PUBLIC_KEY: str = "untrusted comment: minisign public key 627773274A116568\nRWRoZRFKJ3N3YhV7gph6VuRdXYMoNP4u2OV1kiGYApQUMVU2jTapkHjT"
 const MAX_BYTES: u64 = 67108864u64
 const CHECK_MAX: u64 = 16384u64
 
@@ -525,12 +525,61 @@ test "stable semver comparisons only upgrade" {
 }
 
 test "published manifest signature verifies with the embedded key" {
-    let data = "{\n  \"version\": \"0.1.0\",\n  \"sha256\": {\n    \"fix-my-embed.exe\": \"e3aec8752c2d4b8865af50af415825e3362420fea3d7cbe8984da503a4254c2e\",\n    \"fix-my-embed-linux-x86_64.AppImage\": \"93a2e4685637f4cfc192428439b6c3a930dba336c4e0d33ecf5eb4a90710a6c8\",\n    \"fix-my-embed-linux-x86_64.bin\": \"d12dd9555f30f2f2d6bd437e5d1fbf938601e80c1175f42ef91ba44037f51243\",\n    \"fix-my-embed_0.1.0_amd64.deb\": \"c8a064a7fda51ed2bbf4c17f26c7103b8fc05e07db3769dfd1bbc7a8ec9cfb8e\",\n    \"fix-my-embed-0.1.0-1-x86_64.pkg.tar.zst\": \"2a348cd485839bfb3d1083016cba196b6bdc7a23f9577ddfbfb401f861518820\"\n  }\n}\n"
-    let sig = "untrusted comment: signature from minisign secret key\nRUS3dD8BUK6CeZMULIwVdB8/AM/bDeJx8OXVFFUgiaUwDF1EsNli8tz5TQoJcnndpZts3I5Vc2fEolS98VDiOW/64QcdcV82OQU=\ntrusted comment: timestamp:1797961735\tfile:updates.json\thashed\nL5moYeV6N9DiWDCjQhGm+xgBc87yqZytgF/vW7dVrf/FSW4lYX5DrzYWwNZNi7DWSzGV18LBkdgRe1SmbJ48AA==\n"
+    let data = "{\n  \"version\": \"0.1.5\",\n  \"sha256\": {\n    \"fix-my-embed.exe\": \"fb0eeac69b74f6d1fd3bb39a30f5bfb57d59a62a807ee94b72c3d9d4884abd4d\",\n    \"fix-my-embed-linux-x86_64.AppImage\": \"22571fdb63bffcecb0e360a56797255d39a218fec2b1c77992b5fc7eadf82835\",\n    \"fix-my-embed-linux-x86_64.bin\": \"d61605b1192a2ff4d9d06964eef8bbec14778581aad5ea40b1605213ad6369b7\",\n    \"fix-my-embed_0.1.5_amd64.deb\": \"f55693bc9e5f21c6618c0b08eae0142b74fd59c24d10952d4528d27333c3615e\",\n    \"fix-my-embed-0.1.5-1-x86_64.pkg.tar.zst\": \"52d71e6d6ea60e4fb9268719c4c5bacc0aa55770e0880cf5888a19ab19c79b99\"\n  }\n}\n"
+    let sig = "untrusted comment: signature from minisign secret key\nRURoZRFKJ3N3YttUbiH0tXcl6NHlLnjohb6x0PqLvsjZ8OPWeMTgbUYFLROkvTCSvQQDi4GBLzeCc35lIEJPdtwLFOCEfQQlRAY=\ntrusted comment: timestamp:1798514253\tfile:updates.json\thashed\nm0lMRH0I4V8BllcVR9rCXgW/1ZtTrmdresnjctIRMfck9QJKgVY0cJxDN6wIOvrQR6SrkcuJ1zzsy1Nl56ZWCw==\n"
     let bytes = std.bytes.of_str(data)
     assert verify_manifest(PUBLIC_KEY, bytes.view_of(), sig)
-    assert offer_for(TargetKind.Binary, PUBLIC_KEY, bytes.view_of(), sig, "0.0.9") is .Some(o) && o.version == "0.1.0"
-    assert offer_for(TargetKind.Binary, PUBLIC_KEY, bytes.view_of(), sig, "0.1.0") is .None
+    assert offer_for(TargetKind.Binary, PUBLIC_KEY, bytes.view_of(), sig, "0.1.4") is .Some(o) && o.version == "0.1.5"
+    assert offer_for(TargetKind.Binary, PUBLIC_KEY, bytes.view_of(), sig, "0.1.5") is .None
     let tampered = std.bytes.of_str("${data} ")
     assert !verify_manifest(PUBLIC_KEY, tampered.view_of(), sig)
+}
+
+test "offer files round-trip with their target kind" {
+    let binary = parse_offer_file("1\n0.2.0\nfix-my-embed.exe\nab\nbinary\n/tmp/fix-my-embed.exe\n")
+    assert binary is .Some(o) && o.version == "0.2.0" && o.file == "fix-my-embed.exe" && o.hash == "ab" && o.kind is .Binary && o.target == "/tmp/fix-my-embed.exe"
+    let appimage = parse_offer_file("1\r\n0.2.0\r\nfix-my-embed-linux-x86_64.AppImage\r\ncd\r\nappimage\r\n/home/u/fix-my-embed.AppImage\r\n")
+    assert appimage is .Some(o) && o.kind is .AppImage && o.file == "fix-my-embed-linux-x86_64.AppImage" && o.target == "/home/u/fix-my-embed.AppImage"
+    let debian = parse_offer_file("1\n0.2.0\nf.deb\nef\ndebian\n/usr/bin/fix-my-embed\n")
+    assert debian is .Some(o) && o.kind is .Debian && o.hash == "ef"
+    let arch = parse_offer_file("1\n0.2.0\nf.pkg.tar.zst\ngh\narch\n/usr/bin/fix-my-embed\n")
+    assert arch is .Some(o) && o.kind is .Arch && o.target == "/usr/bin/fix-my-embed"
+    let other = parse_offer_file("1\n0.2.0\nf\nij\nunknown\n/tmp/f\n")
+    assert other is .Some(o) && o.kind is .Binary
+    assert parse_offer_file("0\n0.2.0\nf\nij\nbinary\n/tmp/f\n") is .None
+    assert parse_offer_file("1\n0.2.0\nf\nij\nbinary") is .None
+}
+
+test "release file names follow the target kind" {
+    let binary = if std.os.windows() { "fix-my-embed.exe" } else { "fix-my-embed-linux-x86_64.bin" }
+    assert file_for(TargetKind.Binary, "1.2.3") == binary
+    assert file_for(TargetKind.AppImage, "1.2.3") == "fix-my-embed-linux-x86_64.AppImage"
+    assert file_for(TargetKind.Debian, "1.2.3") == "fix-my-embed_1.2.3_amd64.deb"
+    assert file_for(TargetKind.Arch, "1.2.3") == "fix-my-embed-1.2.3-1-x86_64.pkg.tar.zst"
+}
+
+test "manifest offers need an upgrade and a valid digest" {
+    let digest = "E3AEC8752C2D4B8865AF50AF415825E3362420FEA3D7CBE8984DA503A4254C2E"
+    let data = "{\"version\":\"0.2.0\",\"sha256\":{\"fix-my-embed.exe\":\"${digest}\"}}"
+    let bytes = std.bytes.of_str(data)
+    let manifest = parse_manifest(bytes.view_of(), "0.1.0", "fix-my-embed.exe")
+    assert manifest is .Some(o) && o.version == "0.2.0" && o.kind is .Binary && o.file == "fix-my-embed.exe" && o.target == "" && o.hash == "e3aec8752c2d4b8865af50af415825e3362420fea3d7cbe8984da503a4254c2e"
+    assert parse_manifest(bytes.view_of(), "0.2.0", "fix-my-embed.exe") is .None
+    assert parse_manifest(bytes.view_of(), "0.1.0", "other.bin") is .None
+    let bad = std.bytes.of_str("{\"version\":\"0.2.0\",\"sha256\":{\"fix-my-embed.exe\":\"xyz\"}}")
+    assert parse_manifest(bad.view_of(), "0.1.0", "fix-my-embed.exe") is .None
+    let trailing = std.bytes.of_str("{\"version\":\"0.2.0\",\"sha256\":{\"fix-my-embed.exe\":\"${digest}\"}} x")
+    assert parse_manifest(trailing.view_of(), "0.1.0", "fix-my-embed.exe") is .None
+}
+
+test "semver comparisons reject equal and malformed versions" {
+    assert !is_upgrade("1.2.3", "1.2.3")
+    assert !is_upgrade("0.9.0", "1.0.0")
+    assert !is_upgrade("1.2", "1.2.3")
+    assert !is_upgrade("v1.2.3", "1.2.2")
+    assert !is_upgrade("1.02.3", "1.2.2")
+    assert !is_upgrade("1.2.3", "1.2")
+    assert !is_upgrade("", "1.2.3")
+    assert is_upgrade("2.0.0", "1.9.9")
+    assert is_upgrade("1.2.3\n", "1.2.2")
 }
