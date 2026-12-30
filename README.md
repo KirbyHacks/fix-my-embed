@@ -8,7 +8,7 @@
 
 <p align="center">
   <a href="#install"><img alt="Windows and Linux" src="https://img.shields.io/badge/Windows_%C2%B7_Linux-x86__64-353535?style=flat-square&amp;labelColor=191919"></a>
-  <a href="#build"><img alt="Written in Blood" src="https://img.shields.io/badge/Blood-0.0.26-353535?style=flat-square&amp;labelColor=191919"></a>
+  <a href="#build"><img alt="Written in Blood" src="https://img.shields.io/badge/Blood-0.0.27-353535?style=flat-square&amp;labelColor=191919"></a>
   <a href="LICENSE"><img alt="MIT license" src="https://img.shields.io/badge/license-MIT-353535?style=flat-square&amp;labelColor=191919"></a>
 </p>
 
@@ -37,8 +37,8 @@ Choose a file from the [latest release](https://github.com/KirbyHacks/fix-my-emb
 | System | Installation |
 | :--- | :--- |
 | Windows | Run `fix-my-embed-windows-x86_64-setup.exe` or extract the portable ZIP and open `fix-my-embed.exe`. |
-| Debian or Ubuntu | `sudo apt install ./fix-my-embed_0.1.5_amd64.deb` |
-| Arch Linux | `sudo pacman -U ./fix-my-embed-0.1.5-1-x86_64.pkg.tar.zst` |
+| Debian or Ubuntu | `sudo apt install ./fix-my-embed_0.1.6_amd64.deb` |
+| Arch Linux | `sudo pacman -U ./fix-my-embed-0.1.6-1-x86_64.pkg.tar.zst` |
 | Other Linux | `chmod +x fix-my-embed-linux-x86_64.AppImage` and run the file. |
 
 Windows setup asks whether to start the app at sign-in. It opens the panel after installation. At sign-in the app starts in the tray.
@@ -74,7 +74,7 @@ TikTok short links keep their `vm.` or `vt.` prefix.
 
 ## Build
 
-The app is written in [Blood](https://github.com/anomalyco/blood) 0.0.26. Install `blood` and a C compiler with its linker (`gcc` or Clang 16+), and point `BLOOD_SRC` at a Blood source checkout that contains `pkg/ui`. The app code lives in `blood/`, `platform/` and `panel/`; the build scripts sync those packages into the checkout and compile `panel.main`.
+The app is written in [Blood](https://github.com/anomalyco/blood) 0.0.27. Install `blood` and a C compiler with its linker (`gcc` 15+ or Clang 19+), and point `BLOOD_SRC` at a Blood source checkout that contains `pkg/ui`. The app code lives in `blood/`, `platform/` and `panel/`; the build scripts sync those packages into the checkout and compile `panel.main`.
 
 Linux:
 
@@ -109,4 +109,4 @@ blood test fme
 
 ## License
 
-[MIT](LICENSE) © 2026 rLow. Built with [Blood](https://github.com/anomalyco/blood). Brand icons by [Simple Icons](https://simpleicons.org/).
+[MIT](LICENSE) © 2026 KirbyHacks. Built with [Blood](https://github.com/anomalyco/blood). Brand icons by [Simple Icons](https://simpleicons.org/).

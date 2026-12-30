@@ -59,7 +59,7 @@ Architecture: amd64
 Installed-Size: $INSTALLED_KIB
 Depends: curl, pkexec, libc6 (>= 2.35), libgcc-s1, libdbus-1-3, libfontconfig1, libfreetype6, libharfbuzz0b, libwayland-client0, libxcb1, libxcb-randr0, libxkbcommon0, libxkbcommon-x11-0, libvulkan1
 Recommends: mesa-vulkan-drivers
-Maintainer: rLow <rLow@users.noreply.github.com>
+Maintainer: KirbyHacks <KirbyHacks@users.noreply.github.com>
 Description: tray app that rewrites copied social links into embed-friendly links
  A tiny tray app that rewrites a copied social link to its embed-friendly host,
  then puts the fixed link back on the clipboard. It processes links locally and
@@ -80,7 +80,7 @@ pkgbase = $NAME
 pkgver = $VER-1
 pkgdesc = Tray app that rewrites copied social links into embed-friendly links
 builddate = $BUILDDATE
-packager = rLow <rLow@users.noreply.github.com>
+packager = KirbyHacks <KirbyHacks@users.noreply.github.com>
 size = $SIZE
 arch = x86_64
 license = MIT

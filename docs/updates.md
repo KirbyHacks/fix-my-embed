@@ -1,7 +1,7 @@
 # Publishing updates
 
 1. Set the same stable version in `blood/updates.blood` (`CURRENT_VERSION`), `panel/package.blood` and `packaging/arch/PKGBUILD`. Use a new tag such as `v0.1.1` for each release.
-2. Build both x86_64 releases in clean output directories with `packaging/build-windows.ps1` and `packaging/build-linux.sh` (with `APPIMAGETOOL` set for the Linux AppImage). Sign `fix-my-embed.exe` and the setup wrapper after building. Put the signed executable and setup in `dist/windows/`.
+2. Build both x86_64 releases in clean output directories with `packaging/build-windows.ps1` and `packaging/build-linux.sh` (with `APPIMAGETOOL` set for the Linux AppImage). Sign `fix-my-embed.exe` first. Replace the executable in the ZIP with that signed file. Rebuild setup with the unsigned wrapper, zero padding for 8-byte alignment, the signed executable, `FMESETUP` and the signed executable's 64-bit little-endian length. Sign the wrapper last. Verify both signatures and compare the embedded payload with the signed executable. Put the signed executable and setup in `dist/windows/`.
 3. Run the following with Bash, Python 3 and Minisign:
 
 ```sh

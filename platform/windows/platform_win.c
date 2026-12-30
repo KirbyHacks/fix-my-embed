@@ -591,8 +591,25 @@ int32_t fme_plat_request_quit(void) {
     return 0;
 }
 
-static int read_setup_trailer(HANDLE src, LARGE_INTEGER fsize, uint64_t *payload_len) {
+static int read_setup_trailer(HANDLE src, LARGE_INTEGER fsize, uint64_t *payload_len, LARGE_INTEGER *end) {
+    // Authenticode appends the certificate table after the setup payload.
+    IMAGE_DOS_HEADER dos;
+    IMAGE_NT_HEADERS64 nt;
+    DWORD read = 0;
+    LARGE_INTEGER offset = {0};
+    if (!SetFilePointerEx(src, offset, NULL, FILE_BEGIN) ||
+        !ReadFile(src, &dos, sizeof dos, &read, NULL) || read != sizeof dos ||
+        dos.e_magic != IMAGE_DOS_SIGNATURE || dos.e_lfanew < 0) return -1;
+    offset.QuadPart = dos.e_lfanew;
+    if (!SetFilePointerEx(src, offset, NULL, FILE_BEGIN) ||
+        !ReadFile(src, &nt, sizeof nt, &read, NULL) || read != sizeof nt ||
+        nt.Signature != IMAGE_NT_SIGNATURE ||
+        nt.OptionalHeader.Magic != IMAGE_NT_OPTIONAL_HDR64_MAGIC) return -1;
+    IMAGE_DATA_DIRECTORY cert = nt.OptionalHeader.DataDirectory[IMAGE_DIRECTORY_ENTRY_SECURITY];
+    if (cert.Size && (uint64_t)cert.VirtualAddress + cert.Size == (uint64_t)fsize.QuadPart)
+        fsize.QuadPart = cert.VirtualAddress;
     if (fsize.QuadPart < 16) return 0;
+    *end = fsize;
     LARGE_INTEGER pos;
     pos.QuadPart = fsize.QuadPart - 16;
     if (!SetFilePointerEx(src, pos, NULL, FILE_BEGIN)) return -1;
@@ -615,7 +632,7 @@ int32_t fme_plat_has_overlay(void) {
     LARGE_INTEGER fsize;
     uint64_t payload_len = 0;
     int ok = 0;
-    if (GetFileSizeEx(src, &fsize)) ok = read_setup_trailer(src, fsize, &payload_len) == 1;
+    if (GetFileSizeEx(src, &fsize)) ok = read_setup_trailer(src, fsize, &payload_len, &fsize) == 1;
     CloseHandle(src);
     return ok;
 }
@@ -633,7 +650,7 @@ int32_t fme_plat_overlay_extract(const uint8_t *target, size_t tn) {
         return 0;
     }
     uint64_t payload_len = 0;
-    int tr = read_setup_trailer(src, fsize, &payload_len);
+    int tr = read_setup_trailer(src, fsize, &payload_len, &fsize);
     if (tr == 0) {
         CloseHandle(src);
         return 0;
