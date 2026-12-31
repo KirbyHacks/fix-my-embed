@@ -1,8 +1,8 @@
 # Builds the Windows app, self-extracting setup and portable ZIP with the Blood toolchain.
-# Set BLOOD_SRC to a Blood 0.0.27 source checkout and have blood + the Windows C toolchain on PATH.
+# Set BLOOD_SRC to a Blood 0.0.28 source checkout and have blood + the Windows C toolchain on PATH.
 param(
     [string]$BloodSrc = $env:BLOOD_SRC,
-    [string]$OutDir = ""
+    [string]$OutDir = $env:OUT_DIR
 )
 $ErrorActionPreference = "Stop"
 $repo = Split-Path -Parent $PSScriptRoot

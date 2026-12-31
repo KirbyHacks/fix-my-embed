@@ -231,8 +231,13 @@ fn ensure_icons(mut sh: ui.Window, mut s: State, hover: i64) needs { ui.WindowHo
 // --- settings ---------------------------------------------------------------------------------
 
 fn config_dir() -> str needs { std.sys.Env } {
-    let base = try { std.os.env("APPDATA")? } catch { _ => "" }
-    if base.len() == 0 { base = try { std.os.env("XDG_CONFIG_HOME")? } catch { _ => "" } }
+    let base = if std.os.macos() {
+        let home = try { std.os.env("HOME")? } catch { _ => "" }
+        if home.len() > 0 { "${home}/Library/Application Support" } else { "" }
+    } else {
+        try { std.os.env("APPDATA")? } catch { _ => "" }
+    }
+    if base.len() == 0 && !std.os.macos() { base = try { std.os.env("XDG_CONFIG_HOME")? } catch { _ => "" } }
     if base.len() == 0 {
         let home = try { std.os.env("HOME")? } catch { _ => "" }
         if home.len() > 0 { base = "${home}/.config" }
@@ -337,7 +342,7 @@ fn update_disabled(value: Option<str>) -> bool {
 }
 
 fn updates_allowed() -> bool needs { std.sys.Env } {
-    !update_disabled(std.sys.Env.var("FME_NO_UPDATE"))
+    !std.os.macos() && !update_disabled(std.sys.Env.var("FME_NO_UPDATE"))
 }
 
 fn init_updates(mut s: State, now: u64) needs { std.sys.Env, std.sys.Fs, std.sys.Process } {
@@ -1060,6 +1065,7 @@ fn update_apply_child(offer_path: str, parent_pid: u32, result_path: str) needs 
 fn app_main() -> u8 needs { ui.WindowHost, platform.Platform, std.sys.Clock, std.sys.Fs, std.sys.Env, std.sys.Process } {
     let args = std.os.args()
     let first = if args.len() > 0 { args[0].clone() } else { "".clone() }
+    if std.os.macos() && (first == "--update-check" || first == "--update-apply") { return 0u8 }
     if first == "--update-check" && args.len() >= 2 {
         let _ = fme.check_to_file(args[1].clone())
         return 0u8
@@ -1079,7 +1085,7 @@ fn app_main() -> u8 needs { ui.WindowHost, platform.Platform, std.sys.Clock, std
         } else if first.len() == 0 {
             if win_install_flow() { return 0u8 }
         }
-    } else {
+    } else if std.os.linux() {
         if first == "--uninstall" {
             linux_uninstall_flow()
             return 0u8
@@ -1185,7 +1191,7 @@ fn poll_clipboard(mut r: ui.app.Runner<ui.app.Main, Msg>, mut s: State) needs { 
     s.last_poll_ns = now
     let raw = ""
     let got = false
-    if std.os.windows() {
+    if std.os.windows() || std.os.macos() {
         if platform.clipboard_read() is .Some(text) {
             raw = move text
             got = true
@@ -1202,7 +1208,7 @@ fn poll_clipboard(mut r: ui.app.Runner<ui.app.Main, Msg>, mut s: State) needs { 
     let rev0 = s.ev_rev
     let fixed = process_clipboard(mut s, raw, now)
     if fixed.len() > 0 {
-        if std.os.windows() {
+        if std.os.windows() || std.os.macos() {
             let _ = platform.clipboard_write(fixed)
         } else {
             r.with_window(ui.app.MAIN, |mut sh| {
