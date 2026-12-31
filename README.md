@@ -37,8 +37,8 @@ Choose a file from the [latest release](https://github.com/KirbyHacks/fix-my-emb
 | System | Installation |
 | :--- | :--- |
 | Windows | Run `fix-my-embed-windows-x86_64-setup.exe` or extract the portable ZIP and open `fix-my-embed.exe`. |
-| Debian or Ubuntu | `sudo apt install ./fix-my-embed_0.1.6_amd64.deb` |
-| Arch Linux | `sudo pacman -U ./fix-my-embed-0.1.6-1-x86_64.pkg.tar.zst` |
+| Debian or Ubuntu | `sudo apt install ./fix-my-embed_0.1.7_amd64.deb` |
+| Arch Linux | `sudo pacman -U ./fix-my-embed-0.1.7-1-x86_64.pkg.tar.zst` |
 | Other Linux | `chmod +x fix-my-embed-linux-x86_64.AppImage` and run the file. |
 | macOS | Open `fix-my-embed.app` and keep it in `/Applications` if desired. |
 

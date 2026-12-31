@@ -48,8 +48,8 @@ cat > "$app/Contents/Info.plist" <<'EOF'
   <key>CFBundleIdentifier</key><string>dev.rlow.fixmyembed</string>
   <key>CFBundleName</key><string>fix my embed</string>
   <key>CFBundlePackageType</key><string>APPL</string>
-  <key>CFBundleVersion</key><string>0.1.6</string>
-  <key>CFBundleShortVersionString</key><string>0.1.6</string>
+  <key>CFBundleVersion</key><string>0.1.7</string>
+  <key>CFBundleShortVersionString</key><string>0.1.7</string>
   <key>LSUIElement</key><true/>
   <key>NSHighResolutionCapable</key><true/>
 </dict>

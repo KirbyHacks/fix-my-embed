@@ -18,7 +18,9 @@ Use the same commands with the corresponding filenames for Windows, Debian or Ar
 
 ## Windows
 
-The installer and portable executable also carry a self-signed Authenticode signature. Windows may show an unknown publisher warning. You can check the signature against the [project certificate](windows.pem) with `osslsigncode` without changing the Windows trust store.
+Starting with 0.1.7, the Windows installer, portable executable and ZIP are not Authenticode-signed. Windows may show an unknown publisher warning. Verify the download with its GPG `.asc` signature and the matching entry in `SHA256SUMS`.
+
+Releases through 0.1.6 carry a self-signed Authenticode signature. You can check those against the [project certificate](windows.pem) with `osslsigncode` without changing the Windows trust store.
 
 ```sh
 osslsigncode verify -CAfile windows.pem -in fix-my-embed.exe
