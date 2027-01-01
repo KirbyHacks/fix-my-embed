@@ -438,6 +438,12 @@ int32_t fme_plat_clear_backdrop(void) {
     DwmSetAttr set = (DwmSetAttr)(void *)GetProcAddress(dwm, "DwmSetWindowAttribute");
     // Mica paints an opaque halo around the card; the panel blends over the desktop.
     HRESULT hr = set ? set(h, 38, &(int){1}, 4) : E_FAIL;
+    // Windows 11 draws a thin outer frame at the window bounds. Ask DWM for no border color;
+    // older Windows reject the attribute and keep the default frame.
+    if (set) {
+        DWORD none = 0xFFFFFFFEu;
+        (void)set(h, 34, &none, sizeof(none));
+    }
     FreeLibrary(dwm);
     return SUCCEEDED(hr) ? 1 : 0;
 }
