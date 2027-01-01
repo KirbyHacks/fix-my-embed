@@ -5,7 +5,7 @@ pkgrel=1
 pkgdesc="Tray app that rewrites copied social links into embed-friendly links"
 arch=('x86_64')
 license=('MIT')
-depends=('curl' 'polkit' 'glibc' 'gcc-libs' 'fontconfig' 'freetype2' 'harfbuzz' 'libxcb' 'libxkbcommon' 'libxkbcommon-x11' 'wayland' 'dbus' 'vulkan-icd-loader')
+depends=('glibc' 'gcc-libs' 'curl' 'polkit' 'fontconfig' 'freetype2' 'harfbuzz' 'libxcb' 'libxkbcommon' 'wayland' 'dbus' 'vulkan-icd-loader')
 optdepends=('vulkan-radeon: AMD Vulkan driver' 'vulkan-intel: Intel Vulkan driver' 'nvidia-utils: NVIDIA Vulkan driver' 'mesa: software Vulkan fallback (lavapipe)')
 source=("fix-my-embed-$pkgver.tar.gz")
 sha256sums=('SHA256_PLACEHOLDER')
@@ -14,6 +14,7 @@ package() {
   cd "$srcdir/fix-my-embed-$pkgver"
   # The release binary is built with the Blood toolchain from this source tree.
   install -Dm755 "$srcdir/fix-my-embed-$pkgver/fix-my-embed-linux-x86_64.bin" "$pkgdir/usr/bin/fix-my-embed"
+  install -Dm755 "$srcdir/fix-my-embed-$pkgver/lib/libwgpu_native.so" "$pkgdir/usr/lib/fix-my-embed/libwgpu_native.so"
   install -Dm644 LICENSE "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
   install -Dm644 packaging/linux/dev.rlow.fixmyembed.desktop "$pkgdir/usr/share/applications/dev.rlow.fixmyembed.desktop"
   install -Dm644 assets/icon.svg "$pkgdir/usr/share/icons/hicolor/scalable/apps/dev.rlow.fixmyembed.svg"
