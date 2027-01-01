@@ -80,9 +80,11 @@ static void send_reply(DBusConnection *conn, DBusMessage *reply) {
 static void append_layout(DBusMessageIter *it, int32_t id, const char *label, int with_children);
 
 static void append_item_variant(DBusMessageIter *arr, int32_t id, const char *label) {
-    DBusMessageIter var;
+    DBusMessageIter var, st;
     dbus_message_iter_open_container(arr, DBUS_TYPE_VARIANT, "(ia{sv}av)", &var);
-    append_layout(&var, id, label, 0);
+    dbus_message_iter_open_container(&var, DBUS_TYPE_STRUCT, NULL, &st);
+    append_layout(&st, id, label, 0);
+    dbus_message_iter_close_container(&var, &st);
     dbus_message_iter_close_container(arr, &var);
 }
 
