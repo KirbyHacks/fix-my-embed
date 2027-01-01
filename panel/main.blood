@@ -145,6 +145,15 @@ fn start_fade(mut s: State, to: f32, now: u64) {
     if to > 0.0 { s.visible = true }
 }
 
+fn show_now(mut s: State) {
+    s.fade_from = 1.0
+    s.fade_to = 1.0
+    s.fade_start = 0u64
+    s.opacity = 1.0
+    s.visible = true
+    s.shown = true
+}
+
 fn advance_fade(mut s: State, now: u64) {
     if s.fade_start == 0u64 { return }
     if now < s.fade_start { return }
@@ -1151,7 +1160,7 @@ fn setup_window(mut r: ui.app.Runner<ui.app.Main, Msg>, mut s: State, center: bo
     r.invalidate(ui.app.MAIN)
 }
 
-fn open_panel(mut r: ui.app.Runner<ui.app.Main, Msg>, mut s: State, now: u64) needs { platform.Platform } {
+fn open_panel(mut r: ui.app.Runner<ui.app.Main, Msg>, mut s: State) needs { platform.Platform } {
     if s.shown {
         if s.window_shown || !std.os.windows() { let _ = platform.activate_window() }
         return
@@ -1159,7 +1168,7 @@ fn open_panel(mut r: ui.app.Runner<ui.app.Main, Msg>, mut s: State, now: u64) ne
     s.focused_since_open = false
     s.last_blur_ns = 0u64
     s.activate_pending = true
-    start_fade(mut s, 1.0, now)
+    show_now(mut s)
     r.invalidate(ui.app.MAIN)
 }
 
@@ -1242,8 +1251,7 @@ fn run_app(force_show: bool) -> u8 needs { ui.WindowHost, platform.Platform, std
     }
     let start_visible = force_show || !s.tray_ok
     if start_visible {
-        s.visible = true
-        start_fade(mut s, 1.0, now0)
+        show_now(mut s)
         s.activate_pending = true
     }
     let opened = false
@@ -1278,12 +1286,12 @@ fn run_app(force_show: bool) -> u8 needs { ui.WindowHost, platform.Platform, std
                 let since = if s.last_blur_ns == 0u64 { 1000000000.0 } else if now > s.last_blur_ns { (now - s.last_blur_ns).to_f64() / 1000000000.0 } else { 0.0 }
                 let action = fme.tray_action(s.shown, since)
                 if action == "open" {
-                    open_panel(mut r, mut s, now)
+                    open_panel(mut r, mut s)
                 } else if action == "close" {
                     close_panel(mut s, now)
                 }
             } else if ev == 2 {
-                open_panel(mut r, mut s, now)
+                open_panel(mut r, mut s)
             } else if ev == 3 {
                 s.quit_when_gone = true
                 if s.shown || s.visible { start_fade(mut s, 0.0, now) }
