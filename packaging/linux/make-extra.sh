@@ -10,6 +10,7 @@ DEST=${1:-$root/dist/linux}
 BIN=${2:-${BIN:-$DEST/fix-my-embed-linux-x86_64.bin}}
 APPID=dev.rlow.fixmyembed
 NAME=fix-my-embed
+WG_PLAIN=${WG_PLAIN:-/usr/local/lib/libwgpu_native.so}
 VER=$(sed -n 's/.*CURRENT_VERSION: str = "\([0-9][0-9.]*\)".*/\1/p' blood/updates.blood | head -1)
 APPIMAGETOOL=${APPIMAGETOOL:-}
 
@@ -21,6 +22,10 @@ if [ ! -x "$BIN" ]; then
   echo "missing $BIN: run packaging/build-linux.sh first" >&2
   exit 1
 fi
+if [ ! -f "$WG_PLAIN" ]; then
+  echo "missing wgpu-native shared library: $WG_PLAIN" >&2
+  exit 1
+fi
 
 mkdir -p "$DEST"
 DEST=$(realpath "$DEST")
@@ -30,8 +35,9 @@ trap 'rm -rf "$OUT"' EXIT
 
 # 1. Shared FHS tree and portable tarball.
 STAGE="$OUT/stage"
-mkdir -p "$STAGE/usr/bin" "$STAGE/usr/share/applications" "$STAGE/usr/share/icons/hicolor" "$STAGE/usr/share/doc/$NAME" "$STAGE/usr/share/licenses/$NAME"
+mkdir -p "$STAGE/usr/bin" "$STAGE/usr/lib/$NAME" "$STAGE/usr/share/applications" "$STAGE/usr/share/icons/hicolor" "$STAGE/usr/share/doc/$NAME" "$STAGE/usr/share/licenses/$NAME"
 install -m755 "$BIN" "$STAGE/usr/bin/$NAME"
+install -m755 "$WG_PLAIN" "$STAGE/usr/lib/$NAME/libwgpu_native.so"
 install -m644 "packaging/linux/$APPID.desktop" "$STAGE/usr/share/applications/"
 for size in 16 24 32 48 64 128 256; do
   install -Dm644 "assets/icons/${size}x${size}/$APPID.png" "$STAGE/usr/share/icons/hicolor/${size}x${size}/apps/$APPID.png"
@@ -57,7 +63,7 @@ Section: utils
 Priority: optional
 Architecture: amd64
 Installed-Size: $INSTALLED_KIB
-Depends: curl, pkexec, libc6 (>= 2.35), libgcc-s1, libdbus-1-3, libfontconfig1, libfreetype6, libharfbuzz0b, libwayland-client0, libxcb1, libxcb-randr0, libxkbcommon0, libxkbcommon-x11-0, libvulkan1
+Depends: curl, pkexec, libc6 (>= 2.35), libgcc-s1, libdbus-1-3, libfontconfig1, libfreetype6, libharfbuzz0b, libwayland-client0, libxcb1, libxcb-randr0, libxkbcommon0, libvulkan1
 Recommends: mesa-vulkan-drivers
 Maintainer: KirbyHacks <KirbyHacks@users.noreply.github.com>
 Description: tray app that rewrites copied social links into embed-friendly links
@@ -84,16 +90,15 @@ packager = KirbyHacks <KirbyHacks@users.noreply.github.com>
 size = $SIZE
 arch = x86_64
 license = MIT
-depend = curl
-depend = polkit
 depend = glibc
 depend = gcc-libs
+depend = curl
+depend = polkit
 depend = fontconfig
 depend = freetype2
 depend = harfbuzz
 depend = libxcb
 depend = libxkbcommon
-depend = libxkbcommon-x11
 depend = wayland
 depend = dbus
 depend = vulkan-icd-loader
@@ -110,6 +115,7 @@ SRC="$OUT/source/$NAME-$VER"
 mkdir -p "$SRC"
 cp -r blood panel platform workspace.blood package.lock README.md LICENSE docs assets packaging "$SRC/"
 install -m755 "$BIN" "$SRC/$NAME-linux-x86_64.bin"
+install -Dm755 "$WG_PLAIN" "$SRC/lib/libwgpu_native.so"
 tar --sort=name --mtime='2026-12-22 00:00:00Z' --owner=0 --group=0 --numeric-owner \
   -czf "$OUT/$NAME-$VER.tar.gz" -C "$OUT/source" "$NAME-$VER"
 SHA=$(sha256sum "$OUT/$NAME-$VER.tar.gz" | cut -d' ' -f1)
@@ -119,9 +125,16 @@ sed -e "s/SHA256_PLACEHOLDER/$SHA/" -e "s/^pkgver=.*/pkgver=$VER/" packaging/arc
 if command -v "${APPIMAGETOOL:-appimagetool}" >/dev/null 2>&1; then
   APPIMAGETOOL="${APPIMAGETOOL:-appimagetool}"
   APPDIR="$OUT/AppDir"
-  mkdir -p "$APPDIR/usr/bin" "$APPDIR/usr/share/applications" "$APPDIR/usr/share/icons/hicolor/scalable/apps" "$APPDIR/usr/share/icons/hicolor/256x256/apps"
+  mkdir -p "$APPDIR/usr/bin" "$APPDIR/usr/lib/$NAME" "$APPDIR/usr/share/applications" "$APPDIR/usr/share/icons/hicolor/scalable/apps" "$APPDIR/usr/share/icons/hicolor/256x256/apps"
   install -m755 "$BIN" "$APPDIR/usr/bin/$NAME"
-  ln -s "usr/bin/$NAME" "$APPDIR/AppRun"
+  install -m755 "$WG_PLAIN" "$APPDIR/usr/lib/$NAME/libwgpu_native.so"
+  cat > "$APPDIR/AppRun" <<'APPRUN'
+#!/bin/sh
+APPDIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+export LD_LIBRARY_PATH="$APPDIR/usr/lib/fix-my-embed${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+exec "$APPDIR/usr/bin/fix-my-embed" "$@"
+APPRUN
+  chmod 755 "$APPDIR/AppRun"
   install -m644 "packaging/linux/$APPID.desktop" "$APPDIR/$APPID.desktop"
   install -m644 assets/icon-256.png "$APPDIR/$APPID.png"
   install -m644 assets/icon.svg "$APPDIR/$APPID.svg"
