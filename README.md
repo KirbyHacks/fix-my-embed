@@ -118,6 +118,13 @@ Tests in the Blood packages run with `blood test` from the same synced checkout:
 blood test fme
 ```
 
+The Linux tray D-Bus regression tests check the menu item variant and optional mock StatusNotifierWatcher flow. The second command needs a built binary and Xvfb, dbus-daemon, dbus-monitor, python3-dbus and python3-gi:
+
+```sh
+bash platform/linux/run-dbus-tests.sh
+bash platform/linux/run-dbus-tests.sh --app dist/linux/fix-my-embed-linux-x86_64.bin
+```
+
 For the macOS smoke test, build the app, open the bundle, click the menu bar item, copy one supported URL, then toggle Auto-replace off and copy a second URL:
 
 ```sh
