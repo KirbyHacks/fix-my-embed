@@ -1,6 +1,6 @@
 # Maintainer: KirbyHacks <KirbyHacks@users.noreply.github.com>
 pkgname=fix-my-embed
-pkgver=0.1.7
+pkgver=0.1.8
 pkgrel=1
 pkgdesc="Tray app that rewrites copied social links into embed-friendly links"
 arch=('x86_64')
